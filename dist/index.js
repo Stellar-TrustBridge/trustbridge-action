@@ -55350,8 +55350,9 @@ function generateBadgeSnippets(result, label = 'trustbridge') {
  * on Horizon predictable and avoids triggering rate limits.
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MAX_BATCH_CONCURRENCY = exports.MIN_BATCH_CONCURRENCY = exports.BATCH_REASON_CODES = exports.CLAWBACK_STRICT_REASON_CODE = exports.BatchAddressLimitError = exports.BATCH_ADDRESS_LIMIT_REASON_CODE = exports.BATCH_MAX_ADDRESSES_CEILING = exports.DEFAULT_BATCH_MAX_ADDRESSES = void 0;
+exports.BatchOrderingError = exports.BatchInputError = exports.MAX_BATCH_ADDRESSES = exports.MAX_BATCH_CONCURRENCY = exports.MIN_BATCH_CONCURRENCY = exports.BATCH_REASON_CODES = exports.CLAWBACK_STRICT_REASON_CODE = exports.BatchAddressLimitError = exports.BATCH_ADDRESS_LIMIT_REASON_CODE = exports.BATCH_MAX_ADDRESSES_CEILING = exports.DEFAULT_BATCH_MAX_ADDRESSES = void 0;
 exports.enforceBatchAddressLimit = enforceBatchAddressLimit;
+exports.verifyBatchOrdering = verifyBatchOrdering;
 exports.parseBatchAddresses = parseBatchAddresses;
 exports.runBatchValidation = runBatchValidation;
 exports.buildBatchSummary = buildBatchSummary;
@@ -55703,6 +55704,68 @@ async function validateOneAddressTimed(address, config, horizonUrl, fetchOptions
         };
     }
 }
+// ---------------------------------------------------------------------------
+// Deterministic ordering guarantee (Issue #964)
+//
+// Wave matrix jobs fan out over batch outputs, so the same input must always
+// produce the same row order or downstream jobs flake. The contract:
+//
+//   1. Input order: `parseBatchAddresses` keeps the first occurrence of each
+//      address in the order given (JSON array and newline lists alike).
+//   2. Result order: `runBatchValidation` returns exactly one row per input
+//      address, in input order, regardless of concurrency or the order in
+//      which Horizon responses arrive. `results[i]` is always for
+//      `addresses[i]`.
+//   3. Summary order: `buildBatchSummary().failures` keeps result (input)
+//      order; `fatalReasonCodes` is sorted; `failureTaxonomy` keys are fixed.
+//   4. Matrix outputs (`assignee_results_json`, `matrix_ready_map`) list
+//      assignees in input order (see `buildMatrixOutputs` in outputs.ts).
+//
+// `verifyBatchOrdering` enforces (2) at runtime, so a regression fails loudly
+// instead of silently reordering payouts. See docs/USAGE.md#deterministic-ordering.
+// ---------------------------------------------------------------------------
+/** Most addresses accepted in one batch run. Larger inputs fail with `BATCH_INPUT_TOO_LARGE`. */
+exports.MAX_BATCH_ADDRESSES = 1000;
+/** Malformed or oversized `stellar_addresses`; `code` is stable and documented. */
+class BatchInputError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+        this.name = 'BatchInputError';
+    }
+}
+exports.BatchInputError = BatchInputError;
+/** A batch result list that does not line up with its input addresses. */
+class BatchOrderingError extends Error {
+    constructor(code, message, index) {
+        super(message);
+        this.code = code;
+        this.index = index;
+        this.name = 'BatchOrderingError';
+    }
+}
+exports.BatchOrderingError = BatchOrderingError;
+/**
+ * Assert `results[i]` belongs to `addresses[i]` for every index.
+ *
+ * @throws {BatchOrderingError} `BATCH_ORDER_COUNT_MISMATCH`,
+ *   `BATCH_ORDER_ROW_MISSING` or `BATCH_ORDER_ADDRESS_MISMATCH` (with the
+ *   offending `index`).
+ */
+function verifyBatchOrdering(addresses, results) {
+    if (results.length !== addresses.length) {
+        throw new BatchOrderingError('BATCH_ORDER_COUNT_MISMATCH', `Batch produced ${results.length} result row(s) for ${addresses.length} input address(es).`);
+    }
+    for (let i = 0; i < addresses.length; i++) {
+        const row = results[i];
+        if (row === undefined) {
+            throw new BatchOrderingError('BATCH_ORDER_ROW_MISSING', `Batch result row ${i} is missing.`, i);
+        }
+        if (row.address !== addresses[i]) {
+            throw new BatchOrderingError('BATCH_ORDER_ADDRESS_MISMATCH', `Batch result row ${i} is for a different address than input position ${i}; output order must match input order.`, i);
+        }
+    }
+}
 /**
  * Parse the `stellar_addresses` input into a deduplicated list of addresses.
  *
@@ -55717,7 +55780,7 @@ async function validateOneAddressTimed(address, config, horizonUrl, fetchOptions
 function parseBatchAddresses(raw, options = {}) {
     const trimmed = raw.trim();
     if (!trimmed) {
-        throw new Error('stellar_addresses input is empty. Provide at least one Stellar address.');
+        throw new BatchInputError('BATCH_INPUT_EMPTY', 'stellar_addresses input is empty. Provide at least one Stellar address.');
     }
     let addresses;
     if (trimmed.startsWith('[')) {
@@ -55727,15 +55790,15 @@ function parseBatchAddresses(raw, options = {}) {
             parsed = JSON.parse(trimmed);
         }
         catch {
-            throw new Error('stellar_addresses looks like a JSON array but could not be parsed. Check the JSON syntax.');
+            throw new BatchInputError('BATCH_INPUT_INVALID_JSON', 'stellar_addresses looks like a JSON array but could not be parsed. Check the JSON syntax.');
         }
         if (!Array.isArray(parsed)) {
-            throw new Error('stellar_addresses JSON must be an array of strings.');
+            throw new BatchInputError('BATCH_INPUT_NOT_ARRAY', 'stellar_addresses JSON must be an array of strings.');
         }
         addresses = parsed
             .map((item, i) => {
             if (typeof item !== 'string') {
-                throw new Error(`stellar_addresses JSON array item at index ${i} is not a string.`);
+                throw new BatchInputError('BATCH_INPUT_ITEM_NOT_STRING', `stellar_addresses JSON array item at index ${i} is not a string.`);
             }
             return item.trim();
         })
@@ -55749,7 +55812,7 @@ function parseBatchAddresses(raw, options = {}) {
             .filter((line) => line.length > 0);
     }
     if (addresses.length === 0) {
-        throw new Error('stellar_addresses input contains no non-empty entries.');
+        throw new BatchInputError('BATCH_INPUT_NO_ENTRIES', 'stellar_addresses input contains no non-empty entries.');
     }
     // Deduplicate, preserving order
     const seen = new Set();
@@ -55759,6 +55822,9 @@ function parseBatchAddresses(raw, options = {}) {
             seen.add(addr);
             deduped.push(addr);
         }
+    }
+    if (deduped.length > exports.MAX_BATCH_ADDRESSES) {
+        throw new BatchInputError('BATCH_INPUT_TOO_LARGE', `stellar_addresses contains ${deduped.length} unique addresses; at most ${exports.MAX_BATCH_ADDRESSES} are supported per run. Split the batch.`);
     }
     enforceBatchAddressLimit(deduped, options.maxAddresses);
     return deduped;
@@ -55866,6 +55932,7 @@ async function runBatchValidation(addresses, config, horizonUrl, options = {}) {
         metrics_1.globalMetrics.recordMetric('batch_passed', 0, 'count');
         metrics_1.globalMetrics.recordMetric('batch_failed', results.filter(Boolean).length, 'count');
         metrics_1.globalMetrics.incrementCounter('batch_run_complete');
+        verifyBatchOrdering(addresses, results);
         return results;
     }
     // Issue #708: every row shares the same configured issuer, so fetch it once
@@ -55994,6 +56061,9 @@ async function runBatchValidation(addresses, config, horizonUrl, options = {}) {
             metrics_1.globalMetrics.incrementCounter('batch_address_failed');
         }
     }
+    // Issue #964: results[i] must be for addresses[i]. Fail loudly rather than
+    // hand a Wave matrix a silently reordered payout list.
+    verifyBatchOrdering(addresses, results);
     const finalResults = results;
     metrics_1.globalMetrics.recordMetric('batch_passed', finalResults.filter((r) => r.valid).length, 'count');
     metrics_1.globalMetrics.recordMetric('batch_failed', finalResults.filter((r) => !r.valid).length, 'count');
@@ -56012,7 +56082,8 @@ async function runBatchValidation(addresses, config, horizonUrl, options = {}) {
 function buildBatchSummary(results, options = {}) {
     const passed = results.filter((r) => r.valid).length;
     const failed = results.length - passed;
-    const fatalReasonCodes = Array.from(new Set(results.map((r) => r.reasonCode).filter((code) => Boolean(code && (code.startsWith('FATAL_') || code === exports.BATCH_REASON_CODES.rateBudgetExhausted)))));
+    // Sorted so the list never depends on which row happened to fail first (Issue #964).
+    const fatalReasonCodes = Array.from(new Set(results.map((r) => r.reasonCode).filter((code) => Boolean(code && (code.startsWith('FATAL_') || code === exports.BATCH_REASON_CODES.rateBudgetExhausted))))).sort();
     const failures = results
         .filter((r) => !r.valid)
         .map((r) => ({
@@ -58529,6 +58600,698 @@ function buildAssetBalanceRequirement(required, actual) {
 
 /***/ }),
 
+/***/ 83586:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.CodeownersMissingError = exports.CODEOWNERS_MISSING_ANNOTATION_TITLE = exports.CODEOWNERS_MISSING_REASON_CODE = exports.CODEOWNERS_MISSING_MODES = exports.CodeownersIgnoreError = exports.MAX_IGNORE_PATTERN_LENGTH = exports.MAX_IGNORE_PATTERNS = exports.DEFAULT_GENERATED_PATH_PATTERNS = exports.CODEOWNERS_STANDARD_PATHS = void 0;
+exports.parseCodeowners = parseCodeowners;
+exports.normalizeOwnerHandle = normalizeOwnerHandle;
+exports.parseCodeownersRules = parseCodeownersRules;
+exports.findCoveringRule = findCoveringRule;
+exports.parseIgnorePatterns = parseIgnorePatterns;
+exports.compileIgnorePatterns = compileIgnorePatterns;
+exports.findIgnoringPattern = findIgnoringPattern;
+exports.isIgnoredPath = isIgnoredPath;
+exports.checkCodeownersCoverage = checkCodeownersCoverage;
+exports.checkCodeownersCoverageWithDetail = checkCodeownersCoverageWithDetail;
+exports.formatMatchedPatternNote = formatMatchedPatternNote;
+exports.parseCodeownersMissingMode = parseCodeownersMissingMode;
+exports.formatCodeownersMissingMessage = formatCodeownersMissingMessage;
+exports.loadCodeowners = loadCodeowners;
+exports.loadCodeownersRules = loadCodeownersRules;
+exports.isMaintainerActor = isMaintainerActor;
+const fs = __importStar(__nccwpck_require__(79896));
+const path = __importStar(__nccwpck_require__(16928));
+const core = __importStar(__nccwpck_require__(37484));
+const github = __importStar(__nccwpck_require__(93228));
+const logger_1 = __nccwpck_require__(86999);
+/** Standard locations where CODEOWNERS can reside in a repository. */
+exports.CODEOWNERS_STANDARD_PATHS = [
+    '.github/CODEOWNERS',
+    'CODEOWNERS',
+    'docs/CODEOWNERS',
+];
+/**
+ * Parse the contents of a CODEOWNERS file into a normalized Set of owner handles.
+ * Handles `@username`, `@org/team`, emails, and raw usernames.
+ * Comments (`#`) and empty lines are ignored.
+ */
+function parseCodeowners(content) {
+    const owners = new Set();
+    const lines = content.split(/\r?\n/);
+    for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed || trimmed.startsWith('#')) {
+            continue;
+        }
+        // A line format is: <pattern> <owner1> <owner2> ...
+        // E.g. * @octocat @org/team
+        const tokens = trimmed.split(/\s+/);
+        // The first token is the file/directory pattern, the rest are owners
+        const ownerTokens = tokens.slice(1);
+        for (const token of ownerTokens) {
+            if (token.startsWith('#')) {
+                // Trailing inline comment starts here
+                break;
+            }
+            const normalized = normalizeOwnerHandle(token);
+            if (normalized) {
+                owners.add(normalized);
+            }
+        }
+    }
+    return owners;
+}
+/**
+ * Normalize an owner handle from CODEOWNERS or allowlist (lowercase, strip leading @).
+ */
+function normalizeOwnerHandle(handle) {
+    const trimmed = handle.trim().toLowerCase();
+    return trimmed.replace(/^@/, '');
+}
+/**
+ * Parse CODEOWNERS content into ordered rules (pattern + owners).
+ * Comments and empty lines are ignored. Rules with no owners are skipped.
+ */
+function parseCodeownersRules(content) {
+    const rules = [];
+    const lines = content.split(/\r?\n/);
+    for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed || trimmed.startsWith('#')) {
+            continue;
+        }
+        const tokens = trimmed.split(/\s+/);
+        const pattern = tokens[0];
+        const owners = [];
+        for (const token of tokens.slice(1)) {
+            if (token.startsWith('#')) {
+                break;
+            }
+            const normalized = normalizeOwnerHandle(token);
+            if (normalized) {
+                owners.push(normalized);
+            }
+        }
+        if (pattern && owners.length > 0) {
+            rules.push({ pattern, owners });
+        }
+    }
+    return rules;
+}
+/**
+ * Convert a CODEOWNERS glob pattern into a RegExp anchored to the repo root.
+ * Supports `*`, `**`, `?`, and character classes via a conservative translation.
+ */
+function codeownersPatternToRegExp(pattern) {
+    let normalized = pattern.trim();
+    // Patterns without a leading slash are treated as root-relative.
+    if (normalized.startsWith('/')) {
+        normalized = normalized.slice(1);
+    }
+    let regex = '';
+    for (let i = 0; i < normalized.length; i++) {
+        const ch = normalized[i];
+        if (ch === '*') {
+            if (normalized[i + 1] === '*') {
+                // `**` matches across path separators
+                regex += '.*';
+                i++;
+                // Collapse an optional following slash so `**/foo` matches `foo`
+                if (normalized[i + 1] === '/') {
+                    i++;
+                }
+            }
+            else {
+                // `*` matches within a single path segment
+                regex += '[^/]*';
+            }
+        }
+        else if (ch === '?') {
+            regex += '[^/]';
+        }
+        else if ('\\^$.|+()[]{}'.includes(ch)) {
+            regex += `\\${ch}`;
+        }
+        else {
+            regex += ch;
+        }
+    }
+    return new RegExp(`^${regex}(/.*)?$`);
+}
+/**
+ * Determine whether a given file path is covered by any CODEOWNERS rule.
+ * Returns the matching rule (last match wins, per GitHub semantics) or null.
+ */
+function findCoveringRule(filePath, rules) {
+    const normalizedPath = filePath.replace(/^\.?\//, '');
+    let match = null;
+    for (const rule of rules) {
+        if (codeownersPatternToRegExp(rule.pattern).test(normalizedPath)) {
+            match = rule;
+        }
+    }
+    return match;
+}
+// ---------------------------------------------------------------------------
+// Generated-path ignore patterns (Issue #966)
+//
+// Build output such as `dist/` and `coverage/` is never reviewed by a human
+// owner, so listing it as "missing an owner" only adds noise to Wave PR
+// preflight. Ignore patterns exclude those paths from coverage checks before
+// any CODEOWNERS rule is consulted.
+//
+// Pattern syntax (gitignore-lite; documented in docs/MAINTAINER_CHECKLIST.md):
+//   dist/          a directory named `dist` at any depth, and everything in it
+//   /dist/         only the root-level `dist` directory
+//   build/out/     a path containing a slash is anchored to the repository root
+//   *.min.js       a file glob without a slash matches at any depth
+//   **/generated/  `**` crosses directory boundaries
+// Negation (`!pattern`), backslashes, `..` segments, and NUL bytes are rejected.
+// ---------------------------------------------------------------------------
+/** Generated-output locations ignored when `ignoreGenerated` is requested. */
+exports.DEFAULT_GENERATED_PATH_PATTERNS = Object.freeze(['dist/', 'coverage/']);
+/** Upper bounds so a hostile or mistyped input cannot build a huge matcher. */
+exports.MAX_IGNORE_PATTERNS = 100;
+exports.MAX_IGNORE_PATTERN_LENGTH = 200;
+/** Thrown for malformed or oversized ignore patterns; `code` is stable and documented. */
+class CodeownersIgnoreError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+        this.name = 'CodeownersIgnoreError';
+    }
+}
+exports.CodeownersIgnoreError = CodeownersIgnoreError;
+/**
+ * Normalize ignore patterns from a comma/newline separated string or an array.
+ * Blank entries and `#` comments are skipped; the rest are validated.
+ *
+ * @throws {CodeownersIgnoreError} on malformed or oversized input.
+ */
+function parseIgnorePatterns(input) {
+    const raw = typeof input === 'string'
+        ? input.split(/[\r\n,]+/)
+        : Array.isArray(input)
+            ? [...input]
+            : [];
+    const patterns = [];
+    for (const entry of raw) {
+        const pattern = String(entry).trim();
+        if (!pattern || pattern.startsWith('#'))
+            continue;
+        if (pattern.length > exports.MAX_IGNORE_PATTERN_LENGTH) {
+            throw new CodeownersIgnoreError('IGNORE_PATTERN_TOO_LONG', `Ignore pattern is longer than ${exports.MAX_IGNORE_PATTERN_LENGTH} characters: ${pattern.slice(0, 40)}...`);
+        }
+        if (pattern.startsWith('!')) {
+            throw new CodeownersIgnoreError('IGNORE_PATTERN_INVALID', `Negated ignore patterns are not supported: ${pattern}`);
+        }
+        if (pattern.includes('\\') || pattern.includes('\0')) {
+            throw new CodeownersIgnoreError('IGNORE_PATTERN_INVALID', `Ignore pattern contains a backslash or NUL byte: ${JSON.stringify(pattern)}`);
+        }
+        if (pattern.split('/').some((segment) => segment === '..')) {
+            throw new CodeownersIgnoreError('IGNORE_PATTERN_INVALID', `Ignore pattern must not contain "..": ${pattern}`);
+        }
+        if (/^[A-Za-z]:/.test(pattern)) {
+            throw new CodeownersIgnoreError('IGNORE_PATTERN_INVALID', `Ignore pattern must be repository-relative, not a drive path: ${pattern}`);
+        }
+        patterns.push(pattern);
+        if (patterns.length > exports.MAX_IGNORE_PATTERNS) {
+            throw new CodeownersIgnoreError('IGNORE_TOO_MANY_PATTERNS', `At most ${exports.MAX_IGNORE_PATTERNS} ignore patterns are supported.`);
+        }
+    }
+    return patterns;
+}
+/** Translate one (already validated) ignore pattern into an anchored RegExp. */
+function ignorePatternToRegExp(pattern) {
+    let body = pattern.trim();
+    const rootAnchored = body.startsWith('/');
+    if (rootAnchored)
+        body = body.slice(1);
+    body = body.replace(/\/+$/, ''); // a trailing slash only means "directory"
+    // A slash anywhere else anchors the pattern to the repository root.
+    const anchored = rootAnchored || body.includes('/');
+    let regex = '';
+    for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (ch === '*') {
+            if (body[i + 1] === '*') {
+                regex += '.*';
+                i++;
+                if (body[i + 1] === '/')
+                    i++;
+            }
+            else {
+                regex += '[^/]*';
+            }
+        }
+        else if (ch === '?') {
+            regex += '[^/]';
+        }
+        else if ('\\^$.|+()[]{}'.includes(ch)) {
+            regex += `\\${ch}`;
+        }
+        else {
+            regex += ch;
+        }
+    }
+    return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${regex}(?:/.*)?$`);
+}
+function compileIgnorePatterns(patterns) {
+    return patterns.map((pattern) => ({ pattern, matcher: ignorePatternToRegExp(pattern) }));
+}
+/** Return the first ignore pattern matching `filePath`, or `null`. */
+function findIgnoringPattern(filePath, compiled) {
+    const normalized = filePath.replace(/^\.?\//, '').replace(/^\/+/, '');
+    for (const { pattern, matcher } of compiled) {
+        if (matcher.test(normalized))
+            return pattern;
+    }
+    return null;
+}
+function isIgnoredPath(filePath, patterns) {
+    return findIgnoringPattern(filePath, compileIgnorePatterns(patterns)) !== null;
+}
+/** Resolve options to a deduplicated, compiled pattern list, or `null` when ignoring is off. */
+function resolveIgnore(options) {
+    if (!options || (options.ignorePatterns === undefined && !options.ignoreGenerated))
+        return null;
+    const merged = [
+        ...(options.ignoreGenerated ? exports.DEFAULT_GENERATED_PATH_PATTERNS : []),
+        ...parseIgnorePatterns(options.ignorePatterns),
+    ];
+    return compileIgnorePatterns(Array.from(new Set(merged)));
+}
+/**
+ * Check reviewer coverage for a set of TrustBridge-touched paths against parsed
+ * CODEOWNERS rules. Used by preflight to surface missing reviewer coverage.
+ *
+ * Pass `options` to skip generated output such as `dist/` and `coverage/`
+ * (Issue #966). Without options the behavior is unchanged.
+ *
+ * @throws {CodeownersIgnoreError} when `options.ignorePatterns` is malformed.
+ */
+function checkCodeownersCoverage(touchedPaths, rules, options) {
+    const covered = [];
+    const uncovered = [];
+    const ignored = [];
+    const ignore = resolveIgnore(options);
+    for (const filePath of touchedPaths) {
+        if (ignore && findIgnoringPattern(filePath, ignore) !== null) {
+            ignored.push(filePath);
+            continue;
+        }
+        const rule = findCoveringRule(filePath, rules);
+        if (rule && rule.owners.length > 0) {
+            covered.push(filePath);
+        }
+        else {
+            uncovered.push(filePath);
+        }
+    }
+    return {
+        covered,
+        uncovered,
+        missingCodeowners: rules.length === 0,
+        ...(ignore ? { ignored } : {}),
+    };
+}
+/**
+ * Like {@link checkCodeownersCoverage} but returns per-file detail including
+ * the winning rule's pattern so preflight comments can cite it precisely.
+ *
+ * **Precedence rule (GitHub semantics):** the last matching rule in the
+ * CODEOWNERS file wins. When multiple patterns match a path, the one that
+ * appears latest in the file is authoritative.
+ *
+ * Example — given this CODEOWNERS file:
+ * ```
+ * *            @global-owner
+ * src/**       @backend-team
+ * src/payments @payments-team
+ * ```
+ * The file `src/payments/invoice.ts` matches all three rules; the winning rule
+ * is `src/payments` (last) and the owners are `['payments-team']`.
+ *
+ * @param touchedPaths - File paths relative to the repository root.
+ * @param rules        - Parsed rules in file order (first → last).
+ * @param options      - Optional generated-path ignores (Issue #966). Ignored
+ *                       paths appear only in `ignored`, never in `details`.
+ */
+function checkCodeownersCoverageWithDetail(touchedPaths, rules, options) {
+    const details = [];
+    const covered = [];
+    const uncovered = [];
+    const ignored = [];
+    const ignore = resolveIgnore(options);
+    for (const filePath of touchedPaths) {
+        const ignoringPattern = ignore ? findIgnoringPattern(filePath, ignore) : null;
+        if (ignoringPattern !== null) {
+            ignored.push({ filePath, pattern: ignoringPattern });
+            continue;
+        }
+        const rule = findCoveringRule(filePath, rules);
+        if (rule && rule.owners.length > 0) {
+            covered.push(filePath);
+            details.push({ filePath, covered: true, matchedPattern: rule.pattern, owners: rule.owners });
+        }
+        else {
+            uncovered.push(filePath);
+            details.push({ filePath, covered: false, matchedPattern: null, owners: [] });
+        }
+    }
+    return { details, covered, uncovered, missingCodeowners: rules.length === 0, ...(ignore ? { ignored } : {}) };
+}
+/**
+ * Build a human-readable note for a preflight PR comment that cites the
+ * winning CODEOWNERS rule for a given file.
+ *
+ * Returns a string like:
+ * ```
+ * src/payments/invoice.ts → matched pattern `src/payments` → owners: @payments-team
+ * ```
+ * or, when the file is uncovered:
+ * ```
+ * src/payments/invoice.ts → no CODEOWNERS rule matched
+ * ```
+ *
+ * @param detail - One entry from {@link checkCodeownersCoverageWithDetail}.
+ */
+function formatMatchedPatternNote(detail) {
+    if (!detail.covered || detail.matchedPattern === null) {
+        return `${detail.filePath} → no CODEOWNERS rule matched`;
+    }
+    const ownerList = detail.owners.map((o) => `@${o}`).join(' ');
+    return `${detail.filePath} → matched pattern \`${detail.matchedPattern}\` → owners: ${ownerList}`;
+}
+/** Every supported {@link CodeownersMissingMode}. */
+exports.CODEOWNERS_MISSING_MODES = ['warn', 'strict'];
+/** Stable reason code carried by {@link CodeownersMissingError}. */
+exports.CODEOWNERS_MISSING_REASON_CODE = 'CODEOWNERS_MISSING';
+/** Title of the warning annotation emitted in `warn` mode. */
+exports.CODEOWNERS_MISSING_ANNOTATION_TITLE = 'TrustBridge: CODEOWNERS not found';
+/**
+ * Parse a CODEOWNERS missing-mode value. Empty input yields `'warn'`.
+ *
+ * @throws On any value other than `warn` / `strict` (case-insensitive).
+ */
+function parseCodeownersMissingMode(value) {
+    const normalized = (value ?? '').trim().toLowerCase();
+    if (normalized === '')
+        return 'warn';
+    if (exports.CODEOWNERS_MISSING_MODES.includes(normalized)) {
+        return normalized;
+    }
+    throw new Error(`Invalid CODEOWNERS missing mode "${value}". Expected one of: ${exports.CODEOWNERS_MISSING_MODES.join(', ')}.`);
+}
+/** Thrown in `strict` mode when no CODEOWNERS file is found (Issue #912). */
+class CodeownersMissingError extends Error {
+    constructor(searchedPaths) {
+        super(formatCodeownersMissingMessage(searchedPaths, 'strict'));
+        this.reasonCode = exports.CODEOWNERS_MISSING_REASON_CODE;
+        this.name = 'CodeownersMissingError';
+        this.searchedPaths = searchedPaths;
+    }
+}
+exports.CodeownersMissingError = CodeownersMissingError;
+/** Human-readable, actionable message for a missing CODEOWNERS file. */
+function formatCodeownersMissingMessage(searchedPaths, mode) {
+    const searched = searchedPaths.join(', ');
+    return mode === 'strict'
+        ? `CODEOWNERS file not found (${exports.CODEOWNERS_MISSING_REASON_CODE}); searched: ${searched}. ` +
+            'Strict mode requires one: add a CODEOWNERS file, point codeowners_path at it, ' +
+            "or use missing mode 'warn' to continue without CODEOWNERS maintainers."
+        : `CODEOWNERS file not found (${exports.CODEOWNERS_MISSING_REASON_CODE}); searched: ${searched}. ` +
+            'Continuing without CODEOWNERS-derived maintainers; maintainers_allowlist still applies. ' +
+            "Add a CODEOWNERS file or set codeowners_path to silence this warning, or use missing mode 'strict' to fail instead.";
+}
+/**
+ * Apply the configured missing mode once every candidate path came up empty.
+ * `warn` emits one warning annotation; `strict` throws.
+ */
+function handleMissingCodeowners(searchedPaths, options) {
+    const mode = options.missingMode ?? 'warn';
+    if (mode === 'strict') {
+        throw new CodeownersMissingError(searchedPaths);
+    }
+    const message = formatCodeownersMissingMessage(searchedPaths, 'warn');
+    logger_1.logger.warn(message, { component: 'codeowners', reason_code: exports.CODEOWNERS_MISSING_REASON_CODE });
+    const warn = options.warn ?? ((msg, props) => core.warning(msg, props));
+    try {
+        warn(message, { title: exports.CODEOWNERS_MISSING_ANNOTATION_TITLE });
+    }
+    catch {
+        // core.warning may throw outside a GitHub Actions context; the log line
+        // above already recorded the condition.
+    }
+}
+/**
+ * Load CODEOWNERS content with strict Branch Safety guarantees:
+ * - On pull requests from forks (or untrusted PR heads), NEVER reads from the local PR workspace.
+ * - Instead, fetches the trusted CODEOWNERS file from the base branch / default branch via GitHub API.
+ * - When running in a trusted context (push, default branch, or workflow_dispatch), reads from local workspace.
+ *
+ * Issue #912: when no CODEOWNERS file exists at any searched path, the default
+ * `missingMode: 'warn'` emits a warning annotation and returns an empty set;
+ * `missingMode: 'strict'` throws {@link CodeownersMissingError} instead.
+ */
+async function loadCodeowners(options = {}) {
+    const workspaceRoot = options.workspaceRoot || process.env.GITHUB_WORKSPACE || process.cwd();
+    const customPath = options.customPath?.trim();
+    // Branch safety check: detect if running in a fork PR
+    const payload = github.context.payload;
+    const isPullRequest = github.context.eventName === 'pull_request' || payload.pull_request !== undefined;
+    const isFork = options.isForkPr ??
+        (isPullRequest && payload.pull_request?.head?.repo?.full_name !== payload.repository?.full_name);
+    if (isFork) {
+        logger_1.logger.info('Branch safety: Fork PR detected. Fetching CODEOWNERS from base/default branch via API instead of PR workspace.', {
+            component: 'codeowners',
+        });
+        const token = options.githubToken || process.env.GITHUB_TOKEN;
+        if (token) {
+            try {
+                const octokit = options.octokit || github.getOctokit(token);
+                const owner = options.owner || github.context.repo.owner;
+                const repo = options.repo || github.context.repo.repo;
+                const ref = options.baseRef || payload.pull_request?.base?.ref || payload.repository?.default_branch || 'main';
+                const pathsToTry = customPath ? [customPath] : exports.CODEOWNERS_STANDARD_PATHS;
+                for (const filePath of pathsToTry) {
+                    try {
+                        const response = await octokit.rest.repos.getContent({
+                            owner,
+                            repo,
+                            path: filePath,
+                            ref,
+                        });
+                        if ('content' in response.data && typeof response.data.content === 'string') {
+                            const content = Buffer.from(response.data.content, 'base64').toString('utf8');
+                            logger_1.logger.info(`Loaded trusted CODEOWNERS from ${filePath} @ ref ${ref}`, { component: 'codeowners' });
+                            return parseCodeowners(content);
+                        }
+                    }
+                    catch (err) {
+                        // Path not found on remote; continue to next standard location
+                        const status = err?.status;
+                        if (status !== 404) {
+                            logger_1.logger.warn(`Failed to fetch CODEOWNERS from ${filePath}: ${err instanceof Error ? err.message : String(err)}`, {
+                                component: 'codeowners',
+                            });
+                        }
+                    }
+                }
+            }
+            catch (apiError) {
+                logger_1.logger.warn(`API error while fetching trusted CODEOWNERS: ${apiError instanceof Error ? apiError.message : String(apiError)}`, {
+                    component: 'codeowners',
+                });
+            }
+        }
+        else {
+            logger_1.logger.warn('Branch safety: Fork PR detected but no GitHub token available to fetch trusted CODEOWNERS. Failing safe (no maintainer skip).', {
+                component: 'codeowners',
+            });
+            return new Set();
+        }
+    }
+    // Trusted local workspace read (push, default branch, workflow_dispatch)
+    const candidatePaths = customPath ? [customPath] : exports.CODEOWNERS_STANDARD_PATHS;
+    let foundUnreadable = false;
+    for (const relativePath of candidatePaths) {
+        const fullPath = path.isAbsolute(relativePath)
+            ? relativePath
+            : path.join(workspaceRoot, relativePath);
+        if (fs.existsSync(fullPath)) {
+            try {
+                const content = fs.readFileSync(fullPath, 'utf8');
+                logger_1.logger.info(`Loaded CODEOWNERS from local path: ${relativePath}`, { component: 'codeowners' });
+                return parseCodeowners(content);
+            }
+            catch (err) {
+                logger_1.logger.warn(`Failed to read CODEOWNERS from ${relativePath}: ${err instanceof Error ? err.message : String(err)}`, {
+                    component: 'codeowners',
+                });
+                // An unreadable file exists, so it is not "missing" (Issue #912).
+                foundUnreadable = true;
+            }
+        }
+    }
+    if (!foundUnreadable)
+        handleMissingCodeowners(candidatePaths, options);
+    return new Set();
+}
+/**
+ * Load CODEOWNERS rules (pattern + owners) using the same branch-safety guarantees
+ * as {@link loadCodeowners}. Returns an empty array when no CODEOWNERS file is found
+ * (after a warning annotation, or throws in `strict` missing mode — Issue #912).
+ */
+async function loadCodeownersRules(options = {}) {
+    const workspaceRoot = options.workspaceRoot || process.env.GITHUB_WORKSPACE || process.cwd();
+    const customPath = options.customPath?.trim();
+    const payload = github.context.payload;
+    const isPullRequest = github.context.eventName === 'pull_request' || payload.pull_request !== undefined;
+    const isFork = options.isForkPr ??
+        (isPullRequest && payload.pull_request?.head?.repo?.full_name !== payload.repository?.full_name);
+    if (isFork) {
+        const token = options.githubToken || process.env.GITHUB_TOKEN;
+        if (!token) {
+            logger_1.logger.warn('Branch safety: Fork PR detected but no GitHub token available to fetch trusted CODEOWNERS rules.', {
+                component: 'codeowners',
+            });
+            return [];
+        }
+        try {
+            const octokit = options.octokit || github.getOctokit(token);
+            const owner = options.owner || github.context.repo.owner;
+            const repo = options.repo || github.context.repo.repo;
+            const ref = options.baseRef || payload.pull_request?.base?.ref || payload.repository?.default_branch || 'main';
+            const pathsToTry = customPath ? [customPath] : exports.CODEOWNERS_STANDARD_PATHS;
+            // Issue #912: only an all-404 lookup means "missing". Permission or
+            // network errors keep the existing fail-safe (empty rules, no throw).
+            let allNotFound = true;
+            for (const filePath of pathsToTry) {
+                try {
+                    const response = await octokit.rest.repos.getContent({ owner, repo, path: filePath, ref });
+                    if ('content' in response.data && typeof response.data.content === 'string') {
+                        const content = Buffer.from(response.data.content, 'base64').toString('utf8');
+                        return parseCodeownersRules(content);
+                    }
+                    allNotFound = false;
+                }
+                catch (err) {
+                    const status = err?.status;
+                    if (status !== 404) {
+                        allNotFound = false;
+                        logger_1.logger.warn(`Failed to fetch CODEOWNERS rules from ${filePath}: ${err instanceof Error ? err.message : String(err)}`, {
+                            component: 'codeowners',
+                        });
+                    }
+                }
+            }
+            if (allNotFound)
+                handleMissingCodeowners([...pathsToTry], options);
+        }
+        catch (apiError) {
+            if (apiError instanceof CodeownersMissingError)
+                throw apiError;
+            logger_1.logger.warn(`API error while fetching trusted CODEOWNERS rules: ${apiError instanceof Error ? apiError.message : String(apiError)}`, {
+                component: 'codeowners',
+            });
+        }
+        return [];
+    }
+    const candidatePaths = customPath ? [customPath] : exports.CODEOWNERS_STANDARD_PATHS;
+    let foundUnreadable = false;
+    for (const relativePath of candidatePaths) {
+        const fullPath = path.isAbsolute(relativePath)
+            ? relativePath
+            : path.join(workspaceRoot, relativePath);
+        if (fs.existsSync(fullPath)) {
+            try {
+                const content = fs.readFileSync(fullPath, 'utf8');
+                return parseCodeownersRules(content);
+            }
+            catch (err) {
+                logger_1.logger.warn(`Failed to read CODEOWNERS rules from ${relativePath}: ${err instanceof Error ? err.message : String(err)}`, {
+                    component: 'codeowners',
+                });
+                foundUnreadable = true;
+            }
+        }
+    }
+    if (!foundUnreadable)
+        handleMissingCodeowners(candidatePaths, options);
+    return [];
+}
+/**
+ * Check if the given actor is a maintainer according to CODEOWNERS or an explicit maintainers list.
+ */
+function isMaintainerActor(actor, codeowners, maintainersAllowlist = []) {
+    if (!actor || !actor.trim()) {
+        return false;
+    }
+    const normalizedActor = normalizeOwnerHandle(actor);
+    // Check CODEOWNERS entries (direct username match or team match)
+    if (codeowners.has(normalizedActor)) {
+        return true;
+    }
+    // Check team format entries in CODEOWNERS (e.g. org/team)
+    for (const owner of codeowners) {
+        if (owner.includes('/')) {
+            const parts = owner.split('/');
+            if (parts[1] && parts[1] === normalizedActor) {
+                return true;
+            }
+        }
+    }
+    // Check explicit maintainers allowlist
+    for (const item of maintainersAllowlist) {
+        const normalizedItem = normalizeOwnerHandle(item);
+        if (normalizedItem && normalizedItem === normalizedActor) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+/***/ }),
+
 /***/ 62246:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -58687,19 +59450,19 @@ function formatCommentBody(result, config) {
             `${strings.horizon} ${(0, markdown_1.inlineCode)(config.horizonUrl)}`,
             `${strings.asset} **${config.assetCode}** · Issuer: ${(0, markdown_1.inlineCode)(displayIssuer)}`,
         ];
-        lines.push("", `### ${strings.resultsHeading}`, "");
+        lines.push("", `### ${strings.resultsHeading}`, "", '| Status | Check | Reason |', '| --- | --- | --- |');
         for (const check of result.checks) {
             // Append a FAQ deep link for failing checks so contributors land on the
             // exact fix (Issue #104). Passing checks do not include the link to keep
             // the happy path clean.
             let faqSuffix = "";
             if (!check.passed) {
-                const faqUrl = (0, links_1.buildFaqLinkForCheck)(check.label, config.docsBaseUrl);
+                const faqUrl = (0, links_1.buildFaqLinkForCheck)(check.label, config.docsBaseUrl, config.linkHostPolicy);
                 if (faqUrl) {
                     faqSuffix = ` [→ FAQ](${faqUrl})`;
                 }
             }
-            lines.push(`- ${statusIcon(check.passed)} **${check.label}** — ${check.detail}${faqSuffix}`);
+            lines.push(`| ${statusIcon(check.passed)} | **${(0, markdown_1.wrapMarkdownTableCell)(check.label)}** | ${(0, markdown_1.wrapMarkdownTableCell)(check.detail)}${faqSuffix} |`);
         }
         // Issuer-authorization banner (Issue #729 — unauthorized_trustline_policy).
         // The trustline check passes in `warn` mode, so without an explicit
@@ -58712,7 +59475,7 @@ function formatCommentBody(result, config) {
         const unauthorizedPolicy = result.unauthorizedTrustlinePolicy ?? 'warn';
         if (result.trustlineAuthorized === false && unauthorizedPolicy !== 'ignore') {
             const blocking = unauthorizedPolicy === 'fail';
-            const authFaqUrl = (0, links_1.buildFaqLinkForCheck)(`${config.assetCode} trustline`, config.docsBaseUrl);
+            const authFaqUrl = (0, links_1.buildFaqLinkForCheck)(`${config.assetCode} trustline`, config.docsBaseUrl, config.linkHostPolicy);
             lines.push("", `> ${blocking ? '🚫' : '⚠️'} **${(0, markdown_1.escapeMarkdownInline)(strings.unauthorizedTrustlineHeading)}**`, `> - ${blocking ? strings.unauthorizedTrustlineFail : strings.unauthorizedTrustlineWarn}`, `> - ${blocking ? strings.unauthorizedTrustlineFailNote : strings.unauthorizedTrustlineWarnNote}`, `> - ${strings.reasonCode} ${(0, markdown_1.inlineCode)(blocking ? 'TRUSTLINE_UNAUTHORIZED' : 'SUCCESS')}`, authFaqUrl ? `> - [→ FAQ](${authFaqUrl})` : "");
         }
         // Circuit breaker banner (Issue #434) — a run that fast-failed because the
@@ -58815,6 +59578,7 @@ function formatCommentBody(result, config) {
         const sep0010Snippet = (0, links_1.buildSep0010ChallengeSnippet)({
             challengeXdr: config.sep0010ChallengeXdr,
             dashboardUrl: config.sep0010DashboardUrl,
+            linkHostPolicy: config.linkHostPolicy,
             network: stellarLabNetwork,
             stellarAddress: displayAddress,
         });
@@ -60984,7 +61748,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.DIAGNOSTICS_CLOSE_MARKER = exports.DIAGNOSTICS_OPEN_MARKER = exports.CORRELATION_ID_MARKER_PREFIX = exports.CORRELATION_ID_INVALID_REASON_CODE = exports.CORRELATION_ID_MAX_LENGTH = exports.CORRELATION_ID_MIN_LENGTH = exports.CORRELATION_ID_PREFIX = exports.CORRELATION_ID_ENV = void 0;
+exports.DIAGNOSTICS_ZIP_MAX_LINE_CHARS = exports.DiagnosticsZipError = exports.DIAGNOSTICS_ZIP_REASONS = exports.DIAGNOSTICS_ZIP_MANIFEST_SCHEMA = exports.DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES = exports.DIAGNOSTICS_ZIP_MAX_BYTES_CEILING = exports.DIAGNOSTICS_ZIP_MIN_BYTES = exports.DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES = exports.DIAGNOSTICS_CLOSE_MARKER = exports.DIAGNOSTICS_OPEN_MARKER = exports.CORRELATION_ID_MARKER_PREFIX = exports.CORRELATION_ID_INVALID_REASON_CODE = exports.CORRELATION_ID_MAX_LENGTH = exports.CORRELATION_ID_MIN_LENGTH = exports.CORRELATION_ID_PREFIX = exports.CORRELATION_ID_ENV = void 0;
 exports.generateCorrelationId = generateCorrelationId;
 exports.validateCorrelationId = validateCorrelationId;
 exports.isValidCorrelationId = isValidCorrelationId;
@@ -60997,7 +61761,18 @@ exports.formatCorrelationFooter = formatCorrelationFooter;
 exports.buildSafeInputsSnapshot = buildSafeInputsSnapshot;
 exports.buildDiagnosticsBlock = buildDiagnosticsBlock;
 exports.buildSponsorshipDiagnostics = buildSponsorshipDiagnostics;
+exports.redactBundleText = redactBundleText;
+exports.parseDiagnosticsZipMaxBytes = parseDiagnosticsZipMaxBytes;
+exports.crc32 = crc32;
+exports.buildZip = buildZip;
+exports.buildDiagnosticsZip = buildDiagnosticsZip;
+exports.resolveDiagnosticsZipPath = resolveDiagnosticsZipPath;
+exports.writeDiagnosticsZip = writeDiagnosticsZip;
 exports.buildPluginStderrDiagnostics = buildPluginStderrDiagnostics;
+const crypto_1 = __nccwpck_require__(76982);
+const fs = __importStar(__nccwpck_require__(79896));
+const path = __importStar(__nccwpck_require__(16928));
+const zlib = __importStar(__nccwpck_require__(43106));
 const crypto = __importStar(__nccwpck_require__(76982));
 const logger_1 = __nccwpck_require__(86999);
 const markdown_1 = __nccwpck_require__(83758);
@@ -61340,6 +62115,351 @@ function buildSponsorshipDiagnostics(sponsorshipInfo, reserveRequirement) {
     }
     return lines.join('\n');
 }
+// ---------------------------------------------------------------------------
+// Optional diagnostics bundle (zip) for artifact upload
+//
+// When `diagnostics_zip_path` is set, the action writes a single redacted zip
+// to that workspace path. Attach it with `actions/upload-artifact`. The writer
+// is dependency-free (STORE/DEFLATE only) and deterministic: identical inputs
+// produce byte-identical archives, so repeated runs are idempotent.
+// ---------------------------------------------------------------------------
+/** Default cap on the finished zip, in bytes. */
+exports.DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES = 1024 * 1024;
+/** Smallest cap that can hold the mandatory `manifest.json` + `inputs.json`. */
+exports.DIAGNOSTICS_ZIP_MIN_BYTES = 4 * 1024;
+/** Hard ceiling for the cap, so a typo cannot ask for an unbounded artifact. */
+exports.DIAGNOSTICS_ZIP_MAX_BYTES_CEILING = 50 * 1024 * 1024;
+/** Any single bundled text file is truncated to this many bytes. */
+exports.DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES = 256 * 1024;
+exports.DIAGNOSTICS_ZIP_MANIFEST_SCHEMA = 'trustbridge.diagnostics.bundle/v1';
+/**
+ * Stable, documented outcome codes (docs/TROUBLESHOOTING.md#diagnostics-bundle).
+ * Surfaced as the `diagnostics_zip_status` output.
+ */
+exports.DIAGNOSTICS_ZIP_REASONS = {
+    written: 'written',
+    unchanged: 'unchanged',
+    disabled: 'disabled',
+    invalidPath: 'invalid_path',
+    invalidMaxBytes: 'invalid_max_bytes',
+    tooLarge: 'too_large',
+    writeFailed: 'write_failed',
+};
+class DiagnosticsZipError extends Error {
+    constructor(reason, message) {
+        super(message);
+        this.reason = reason;
+        this.name = 'DiagnosticsZipError';
+    }
+}
+exports.DiagnosticsZipError = DiagnosticsZipError;
+/** Linear-time patterns: Stellar secret seeds and common token shapes. */
+function redactLinear(value) {
+    return value
+        .replace(/\bS[A-D][A-Z2-7]{54}\b/g, '[REDACTED_SECRET_SEED]')
+        .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED_TOKEN]')
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED_TOKEN]');
+}
+/** Defence in depth on top of `redactString`: seeds and common token shapes. */
+function redactBundleText(value) {
+    return (0, logger_1.redactString)(redactLinear(value));
+}
+/** Lines longer than this are cut before the (backtracking) `redactString` pass. */
+exports.DIAGNOSTICS_ZIP_MAX_LINE_CHARS = 1024;
+function boundLineLengths(text) {
+    return text
+        .split('\n')
+        .map((line) => line.length > exports.DIAGNOSTICS_ZIP_MAX_LINE_CHARS
+        ? `${line.slice(0, exports.DIAGNOSTICS_ZIP_MAX_LINE_CHARS)}...[line truncated]`
+        : line)
+        .join('\n');
+}
+/** Parse the `diagnostics_zip_max_bytes` input. Empty means the default. */
+function parseDiagnosticsZipMaxBytes(raw) {
+    const text = (raw ?? '').trim();
+    if (text === '')
+        return { ok: true, value: exports.DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES };
+    if (!/^\d+$/.test(text)) {
+        return { ok: false, message: `diagnostics_zip_max_bytes must be a whole number of bytes, got "${(0, logger_1.redactString)(text)}"` };
+    }
+    const value = Number(text);
+    if (value < exports.DIAGNOSTICS_ZIP_MIN_BYTES || value > exports.DIAGNOSTICS_ZIP_MAX_BYTES_CEILING) {
+        return {
+            ok: false,
+            message: `diagnostics_zip_max_bytes must be between ${exports.DIAGNOSTICS_ZIP_MIN_BYTES} and ${exports.DIAGNOSTICS_ZIP_MAX_BYTES_CEILING} bytes, got ${value}`,
+        };
+    }
+    return { ok: true, value };
+}
+// --- minimal zip writer ----------------------------------------------------
+const CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++)
+            c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        table[n] = c >>> 0;
+    }
+    return table;
+})();
+function crc32(data) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < data.length; i++)
+        crc = CRC_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+}
+// Fixed timestamp (2000-01-01 00:00:00) so archives are reproducible.
+const DOS_TIME = 0;
+const DOS_DATE = ((2000 - 1980) << 9) | (1 << 5) | 1;
+function assertSafeEntryName(name) {
+    if (!name ||
+        name.length > 128 ||
+        name.startsWith('/') ||
+        name.includes('\\') ||
+        name.includes('\0') ||
+        name.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+        throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.writeFailed, `unsafe zip entry name: ${JSON.stringify((0, logger_1.redactString)(name))}`);
+    }
+}
+/** Build a zip archive in memory. Entries are written sorted by name. */
+function buildZip(entries) {
+    const sorted = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const seen = new Set();
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const entry of sorted) {
+        assertSafeEntryName(entry.name);
+        if (seen.has(entry.name)) {
+            throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.writeFailed, `duplicate zip entry: ${entry.name}`);
+        }
+        seen.add(entry.name);
+        const name = Buffer.from(entry.name, 'utf8');
+        const crc = crc32(entry.data);
+        const deflated = zlib.deflateRawSync(entry.data, { level: 9 });
+        const useDeflate = deflated.length < entry.data.length;
+        const payload = useDeflate ? deflated : entry.data;
+        const method = useDeflate ? 8 : 0;
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(0x04034b50, 0);
+        local.writeUInt16LE(20, 4); // version needed
+        local.writeUInt16LE(0x0800, 6); // UTF-8 names
+        local.writeUInt16LE(method, 8);
+        local.writeUInt16LE(DOS_TIME, 10);
+        local.writeUInt16LE(DOS_DATE, 12);
+        local.writeUInt32LE(crc, 14);
+        local.writeUInt32LE(payload.length, 18);
+        local.writeUInt32LE(entry.data.length, 22);
+        local.writeUInt16LE(name.length, 26);
+        local.writeUInt16LE(0, 28);
+        locals.push(local, name, payload);
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(0x02014b50, 0);
+        central.writeUInt16LE((3 << 8) | 20, 4); // made by: unix, v2.0
+        central.writeUInt16LE(20, 6);
+        central.writeUInt16LE(0x0800, 8);
+        central.writeUInt16LE(method, 10);
+        central.writeUInt16LE(DOS_TIME, 12);
+        central.writeUInt16LE(DOS_DATE, 14);
+        central.writeUInt32LE(crc, 16);
+        central.writeUInt32LE(payload.length, 20);
+        central.writeUInt32LE(entry.data.length, 24);
+        central.writeUInt16LE(name.length, 28);
+        central.writeUInt32LE(((0o100644 << 16) >>> 0), 38); // regular file, rw-r--r--
+        central.writeUInt32LE(offset, 42);
+        centrals.push(central, name);
+        offset += local.length + name.length + payload.length;
+    }
+    const centralBuf = Buffer.concat(centrals);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(sorted.length, 8);
+    end.writeUInt16LE(sorted.length, 10);
+    end.writeUInt32LE(centralBuf.length, 12);
+    end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, centralBuf, end]);
+}
+function truncateText(text, maxBytes) {
+    if (Buffer.byteLength(text, 'utf8') <= maxBytes)
+        return { text, truncated: false };
+    const marker = '\n[truncated by trustbridge-action]\n';
+    const budget = Math.max(0, maxBytes - Buffer.byteLength(marker, 'utf8'));
+    // Cut on a character boundary: slice bytes, then drop any partial trailing code point.
+    const cut = Buffer.from(text, 'utf8').subarray(0, budget).toString('utf8').replace(/�$/, '');
+    return { text: cut + marker, truncated: true };
+}
+function textFile(name, text, priority) {
+    // Seeds/tokens first (linear), then bound line length so the backtracking
+    // secret-assignment pattern in `redactString` cannot go quadratic on a huge
+    // unbroken blob, then the full redaction pass.
+    const safe = truncateText((0, logger_1.redactString)(boundLineLengths(redactLinear(text))), exports.DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES);
+    return { name, data: Buffer.from(safe.text, 'utf8'), truncated: safe.truncated, priority };
+}
+/**
+ * Assemble the bundle in memory. Throws {@link DiagnosticsZipError} with
+ * reason `too_large` when even the mandatory files cannot fit under `maxBytes`.
+ */
+function buildDiagnosticsZip(options) {
+    const maxBytes = options.maxBytes ?? exports.DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES;
+    const { config } = options;
+    const optional = [];
+    const mandatory = [
+        textFile('inputs.json', JSON.stringify(buildSafeInputsSnapshot(config.inputs), null, 2), 0),
+    ];
+    optional.push(textFile('diagnostics.md', buildDiagnosticsBlock(config), 1));
+    if (config.runInfo) {
+        optional.push(textFile('run-info.json', JSON.stringify({ ...config.runInfo, horizonError: config.runInfo.horizonError ? redactBundleText(config.runInfo.horizonError) : undefined }, null, 2), 2));
+    }
+    for (const extra of options.extraFiles ?? []) {
+        if (!/^[A-Za-z0-9._-]{1,64}$/.test(extra.name) || extra.name.startsWith('.')) {
+            throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.writeFailed, `invalid extra file name: ${JSON.stringify((0, logger_1.redactString)(extra.name))}`);
+        }
+        optional.push(textFile(`extra/${extra.name}`, extra.content, 3));
+    }
+    const omitted = [];
+    const render = (files) => {
+        const manifest = {
+            schema: exports.DIAGNOSTICS_ZIP_MANIFEST_SCHEMA,
+            generatedAt: options.now ? options.now.toISOString() : undefined,
+            actionVersion: options.actionVersion,
+            maxBytes,
+            redaction: {
+                policy: 'logger.redactString + secret-field blocklist + seed/token patterns',
+                addressesMasked: true,
+                secretsIncluded: false,
+            },
+            files: files
+                .map((f) => ({
+                name: f.name,
+                bytes: f.data.length,
+                sha256: (0, crypto_1.createHash)('sha256').update(f.data).digest('hex'),
+                truncated: f.truncated,
+            }))
+                .sort((a, b) => (a.name < b.name ? -1 : 1)),
+            omitted: [...omitted].sort((a, b) => (a.name < b.name ? -1 : 1)),
+        };
+        const manifestFile = textFile('manifest.json', JSON.stringify(manifest, null, 2), 0);
+        return buildZip([...files, manifestFile].map((f) => ({ name: f.name, data: f.data })));
+    };
+    let included = [...mandatory, ...optional];
+    let zip = render(included);
+    // Drop the least valuable (highest priority number, then largest) optional files until it fits.
+    while (zip.length > maxBytes) {
+        const droppable = included.filter((f) => f.priority > 0);
+        if (droppable.length === 0) {
+            throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.tooLarge, `diagnostics bundle needs ${zip.length} bytes for its mandatory files but diagnostics_zip_max_bytes is ${maxBytes}; raise the cap or reduce inputs`);
+        }
+        droppable.sort((a, b) => b.priority - a.priority || b.data.length - a.data.length || (a.name < b.name ? -1 : 1));
+        const drop = droppable[0];
+        omitted.push({ name: drop.name, reason: 'size_cap' });
+        included = included.filter((f) => f !== drop);
+        zip = render(included);
+    }
+    return {
+        zip,
+        entries: [...included.map((f) => f.name), 'manifest.json'].sort(),
+        omitted: omitted.map((o) => o.name),
+    };
+}
+/** Resolve and validate the destination. Throws `invalid_path` with an actionable message. */
+function resolveDiagnosticsZipPath(outputPath, workspaceRoot) {
+    const raw = (outputPath ?? '').trim();
+    if (!raw) {
+        throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.invalidPath, 'diagnostics_zip_path is empty');
+    }
+    if (raw.includes('\0')) {
+        throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.invalidPath, 'diagnostics_zip_path contains a NUL byte');
+    }
+    if (!raw.toLowerCase().endsWith('.zip')) {
+        throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.invalidPath, 'diagnostics_zip_path must end in ".zip"');
+    }
+    const root = path.resolve(workspaceRoot || process.env.GITHUB_WORKSPACE || process.cwd());
+    const resolved = path.resolve(root, raw);
+    const inside = (base, target) => {
+        const rel = path.relative(base, target);
+        return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    };
+    if (!inside(root, resolved)) {
+        throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.invalidPath, 'diagnostics_zip_path must resolve inside GITHUB_WORKSPACE (path traversal and absolute paths outside it are rejected)');
+    }
+    // A symlinked parent could still point outside the workspace.
+    try {
+        let probe = path.dirname(resolved);
+        while (!fs.existsSync(probe) && probe !== root)
+            probe = path.dirname(probe);
+        if (fs.existsSync(probe) && !inside(fs.realpathSync(root), fs.realpathSync(probe)) && fs.realpathSync(probe) !== fs.realpathSync(root)) {
+            throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.invalidPath, 'diagnostics_zip_path resolves outside GITHUB_WORKSPACE through a symlink');
+        }
+    }
+    catch (err) {
+        if (err instanceof DiagnosticsZipError)
+            throw err;
+    }
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+        throw new DiagnosticsZipError(exports.DIAGNOSTICS_ZIP_REASONS.invalidPath, 'diagnostics_zip_path points at a directory');
+    }
+    return resolved;
+}
+/**
+ * Write the diagnostics bundle. Never throws: failures come back as
+ * `status: 'failed'` with a stable `reason` and an actionable message, so the
+ * caller can warn without affecting the validation verdict.
+ *
+ * The archive is written to a temporary file and renamed into place, so an
+ * interrupted run never leaves a truncated zip. When the existing file is
+ * already byte-identical the call is a no-op (`unchanged`).
+ */
+function writeDiagnosticsZip(options) {
+    let resolved;
+    try {
+        resolved = resolveDiagnosticsZipPath(options.outputPath, options.workspaceRoot);
+    }
+    catch (err) {
+        const e = err;
+        return { status: 'failed', reason: e.reason ?? exports.DIAGNOSTICS_ZIP_REASONS.invalidPath, message: e.message };
+    }
+    let built;
+    try {
+        built = buildDiagnosticsZip(options);
+    }
+    catch (err) {
+        if (err instanceof DiagnosticsZipError)
+            return { status: 'failed', reason: err.reason, message: err.message };
+        return { status: 'failed', reason: exports.DIAGNOSTICS_ZIP_REASONS.writeFailed, message: redactBundleText(err instanceof Error ? err.message : String(err)) };
+    }
+    const base = { path: resolved, bytes: built.zip.length, entries: built.entries, omitted: built.omitted };
+    try {
+        if (fs.existsSync(resolved) && fs.readFileSync(resolved).equals(built.zip)) {
+            return { status: 'unchanged', reason: exports.DIAGNOSTICS_ZIP_REASONS.unchanged, ...base, message: `Diagnostics bundle already up to date at ${resolved}` };
+        }
+        fs.mkdirSync(path.dirname(resolved), { recursive: true });
+        const tmp = `${resolved}.tmp-${process.pid}`;
+        try {
+            fs.writeFileSync(tmp, built.zip);
+            fs.renameSync(tmp, resolved);
+        }
+        catch (err) {
+            try {
+                fs.rmSync(tmp, { force: true });
+            }
+            catch {
+                /* best effort */
+            }
+            throw err;
+        }
+        const dropped = built.omitted.length ? ` (omitted to fit the size cap: ${built.omitted.join(', ')})` : '';
+        return { status: 'written', reason: exports.DIAGNOSTICS_ZIP_REASONS.written, ...base, message: `Wrote diagnostics bundle (${built.zip.length} bytes) to ${resolved}${dropped}` };
+    }
+    catch (err) {
+        const code = err.code;
+        const hint = code === 'EACCES' || code === 'EPERM' ? ' (permission denied: check the workspace is writable)' : code === 'ENOSPC' ? ' (disk full)' : '';
+        return {
+            status: 'failed',
+            reason: exports.DIAGNOSTICS_ZIP_REASONS.writeFailed,
+            message: `Could not write diagnostics bundle to ${resolved}${hint}: ${redactBundleText(err instanceof Error ? err.message : String(err))}`,
+        };
+    }
+}
 /**
  * Render captured plugin stderr (Issue #954) as a Markdown diagnostics
  * section. Captures arrive already capped and redacted by
@@ -61432,6 +62552,7 @@ const tls = __importStar(__nccwpck_require__(64756));
 const crypto = __importStar(__nccwpck_require__(76982));
 const cache_1 = __nccwpck_require__(97377);
 const logger_1 = __nccwpck_require__(86999);
+const proxy_1 = __nccwpck_require__(28903);
 const links_1 = __nccwpck_require__(73346);
 const metrics_1 = __nccwpck_require__(35670);
 const resilience_1 = __nccwpck_require__(12334);
@@ -61439,7 +62560,7 @@ const validation_1 = __nccwpck_require__(24344);
 const tracing_1 = __nccwpck_require__(77145);
 class HorizonError extends Error {
     constructor(message, statusCode, retryable = false) {
-        super(message);
+        super((0, proxy_1.redactProxyCredentials)(message));
         this.statusCode = statusCode;
         this.retryable = retryable;
         this.name = 'HorizonError';
@@ -63786,9 +64907,11 @@ const tracing_1 = __nccwpck_require__(77145);
 const snooze_1 = __nccwpck_require__(80905);
 const links_1 = __nccwpck_require__(73346);
 const summary_1 = __nccwpck_require__(28855);
+const links_2 = __nccwpck_require__(73346);
+const diagnostics_1 = __nccwpck_require__(94851);
 const outputs_1 = __nccwpck_require__(7729);
 const logger_1 = __nccwpck_require__(86999);
-const diagnostics_1 = __nccwpck_require__(94851);
+const diagnostics_2 = __nccwpck_require__(94851);
 const sarif_1 = __nccwpck_require__(20866);
 const metrics_1 = __nccwpck_require__(35670);
 const validation_1 = __nccwpck_require__(24344);
@@ -64018,10 +65141,10 @@ async function run() {
     }
     // Issue #904: one correlation id per run, attached to every structured log
     // line (and the comment footer when debug_mode is on).
-    const correlation = (0, diagnostics_1.initCorrelationId)();
+    const correlation = (0, diagnostics_2.initCorrelationId)();
     metrics_1.globalMetrics.setCorrelationId(correlation.correlationId);
     if (correlation.rejectedReason) {
-        (0, logger_1.logWarning)(`Ignoring ${diagnostics_1.CORRELATION_ID_ENV}: ${correlation.rejectedReason}. Generated a new correlation id instead.`, { component: 'diagnostics', reason_code: diagnostics_1.CORRELATION_ID_INVALID_REASON_CODE, check: 'correlation_id' });
+        (0, logger_1.logWarning)(`Ignoring ${diagnostics_2.CORRELATION_ID_ENV}: ${correlation.rejectedReason}. Generated a new correlation id instead.`, { component: 'diagnostics', reason_code: diagnostics_2.CORRELATION_ID_INVALID_REASON_CODE, check: 'correlation_id' });
     }
     (0, logger_1.logInfo)(`TrustBridge correlation id: ${correlation.correlationId} (source=${correlation.source})`, {
         component: 'diagnostics',
@@ -64165,6 +65288,54 @@ async function run() {
     const homeDomainCheckEnabled = (0, inputs_1.parseBooleanInput)(core.getInput('home_domain_check_enabled'), false);
     const expectedHomeDomain = (core.getInput('expected_home_domain') || '').trim() || undefined;
     const sarifOutputPath = (core.getInput('sarif_output_path') || '').trim();
+    // Optional redacted diagnostics bundle for artifact upload (Issue #965).
+    const diagnosticsZipPath = (core.getInput('diagnostics_zip_path') || '').trim();
+    const diagnosticsZipMaxBytesInput = core.getInput('diagnostics_zip_max_bytes') || '';
+    let diagnosticsZipEmitted = false;
+    const emitDiagnosticsZipOnce = () => {
+        if (diagnosticsZipEmitted)
+            return;
+        diagnosticsZipEmitted = true;
+        emitDiagnosticsZip(diagnosticsZipPath, diagnosticsZipMaxBytesInput, {
+            horizonUrl,
+            horizonUrlFallback,
+            assetCode,
+            assetIssuer,
+            minXlmReserve: minXlmReserveRaw,
+            horizonTimeoutMs,
+            useCache,
+            cacheTtlMs: horizonCacheTtlMs,
+            allowCrossNetworkFallback: false,
+            debugMode,
+            stellarAddress,
+        });
+    };
+    // Link overrides (Issue #963): docs/dashboard bases are rendered as clickable
+    // links in issue comments, so look-alike (non-ASCII / punycode) hosts are
+    // rejected unless the exact host is listed in `idn_host_allowlist`.
+    let idnHostAllowlist = [];
+    try {
+        idnHostAllowlist = (0, links_2.parseIdnHostAllowlist)(core.getInput('idn_host_allowlist'));
+    }
+    catch (allowlistError) {
+        if (!(allowlistError instanceof links_2.LinkAllowlistError))
+            throw allowlistError;
+        core.warning(`idn_host_allowlist ignored (${allowlistError.code}): ${allowlistError.message} No look-alike hosts will be allowed.`);
+    }
+    const linkHostPolicy = { allowedIdnHosts: idnHostAllowlist };
+    const resolveLinkOverride = (inputName) => {
+        const value = (core.getInput(inputName) || '').trim();
+        if (!value)
+            return undefined;
+        const reason = (0, links_2.explainLinkRejection)(value, linkHostPolicy);
+        if (reason) {
+            core.warning(`${inputName} ignored (${reason}): the value ${(0, links_2.describeLinkRejection)(reason)}. The default link target is used instead.`);
+            return undefined;
+        }
+        return value;
+    };
+    const docsBaseUrl = resolveLinkOverride('docs_base_url');
+    const sep0010DashboardUrl = resolveLinkOverride('sep0010_dashboard_url');
     // Comment threading + batch inputs.
     const { postingMode, commentThreadingMode } = resolveCommentModes(core.getInput('posting_mode'), core.getInput('comment_mode'));
     const forceComment = (0, inputs_1.parseBooleanInput)(core.getInput('force_comment'), false);
@@ -64555,6 +65726,9 @@ async function run() {
         sep0007DeepLinks,
         sep0007OriginDomain,
         assets: assetsTrustlineStatusExtras,
+        docsBaseUrl,
+        sep0010DashboardUrl,
+        linkHostPolicy,
         correlationId: correlation.correlationId,
         correlationFooter: debugMode,
     });
@@ -64673,6 +65847,7 @@ async function run() {
         // batch outputs.
         core.setOutput('outputs_truncated', (0, outputs_1.toBooleanOutput)(batchOutputsTruncated, 'outputs_truncated'));
     }
+    emitDiagnosticsZipOnce();
     // ---------------------------------------------------------------------------
     // Wallet labels (Issue #200)
     // When auto_wallet_labels is true and we're in an issue context, apply
@@ -64790,6 +65965,7 @@ async function run() {
             homeDomainCheckMode,
         });
     }
+    emitDiagnosticsZipOnce();
     if (debugMode) {
         logger_1.logger.debug('Metrics summary (JSON artifact)', { component: 'metrics' });
         core.debug(metrics_1.globalMetrics.toJSON());
@@ -64816,6 +65992,38 @@ async function run() {
     else {
         core.warning(failureMessage);
     }
+}
+/**
+ * Write the optional diagnostics bundle and publish `diagnostics_zip_path` /
+ * `diagnostics_zip_status`. A failure here is a warning, never a failed run:
+ * the bundle is a debugging aid and must not change the validation verdict.
+ */
+function emitDiagnosticsZip(outputPath, maxBytesInput, snapshot) {
+    if (!outputPath) {
+        core.setOutput('diagnostics_zip_path', '');
+        core.setOutput('diagnostics_zip_status', diagnostics_1.DIAGNOSTICS_ZIP_REASONS.disabled);
+        return;
+    }
+    const maxBytes = (0, diagnostics_1.parseDiagnosticsZipMaxBytes)(maxBytesInput);
+    if (!maxBytes.ok) {
+        core.warning(`Diagnostics bundle skipped: ${maxBytes.message}`);
+        core.setOutput('diagnostics_zip_path', '');
+        core.setOutput('diagnostics_zip_status', diagnostics_1.DIAGNOSTICS_ZIP_REASONS.invalidMaxBytes);
+        return;
+    }
+    const outcome = (0, diagnostics_1.writeDiagnosticsZip)({
+        config: { inputs: snapshot },
+        outputPath,
+        maxBytes: maxBytes.value,
+        now: new Date(),
+    });
+    const published = outcome.status === 'written' || outcome.status === 'unchanged';
+    core.setOutput('diagnostics_zip_path', published ? (outcome.path ?? '') : '');
+    core.setOutput('diagnostics_zip_status', outcome.reason);
+    if (published)
+        core.info(outcome.message);
+    else
+        core.warning(`Diagnostics bundle not written (${outcome.reason}): ${outcome.message}`);
 }
 function writeSarifOutput(sarifOutputPath, result, context) {
     const workspaceRoot = path.normalize(process.env.GITHUB_WORKSPACE || process.cwd());
@@ -65082,7 +66290,10 @@ function parseBatchMaxAddressesInput(value) {
     return parsed;
 }
 function getErrorMessage(error) {
-    return error instanceof Error ? error.message : String(error);
+    // Lazy require avoids a circular import with proxy.ts → logger → … paths.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { safeProxyErrorMessage } = __nccwpck_require__(28903);
+    return safeProxyErrorMessage(error);
 }
 /**
  * Parse `assignee_address_map` from either inline JSON or a path to a JSON file.
@@ -65486,9 +66697,12 @@ function buildSorobanContractConfig(raw) {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MAX_EXPLORER_URL_LENGTH = exports.EXPLORER_HOST_ALLOWLIST = exports.DEFAULT_EXPLORER_BASE_URLS = exports.KNOWN_HORIZON_NETWORKS = exports.STELLAR_NETWORK_PRESETS = exports.FAQ_ANCHORS = exports.DEFAULT_FAQ_BASE_URL = void 0;
+exports.MAX_EXPLORER_URL_LENGTH = exports.EXPLORER_HOST_ALLOWLIST = exports.DEFAULT_EXPLORER_BASE_URLS = exports.KNOWN_HORIZON_NETWORKS = exports.STELLAR_NETWORK_PRESETS = exports.MAX_IDN_HOST_ALLOWLIST_ENTRIES = exports.LinkAllowlistError = exports.FAQ_ANCHORS = exports.DEFAULT_FAQ_BASE_URL = void 0;
 exports.getFaqAnchorForCheck = getFaqAnchorForCheck;
 exports.isSafeExternalLink = isSafeExternalLink;
+exports.parseIdnHostAllowlist = parseIdnHostAllowlist;
+exports.explainLinkRejection = explainLinkRejection;
+exports.describeLinkRejection = describeLinkRejection;
 exports.buildFaqLink = buildFaqLink;
 exports.buildFaqLinkForCheck = buildFaqLinkForCheck;
 exports.inferStellarNetwork = inferStellarNetwork;
@@ -65635,24 +66849,96 @@ const BLOCKED_LINK_EXACT_HOSTS = new Set(['metadata.google.internal']);
  * Markdown `[text](url)` link early and let the rest of the string inject
  * arbitrary Markdown.
  */
-function isSafeExternalLink(url) {
+function isSafeExternalLink(url, policy) {
+    return explainLinkRejection(url, policy) === null;
+}
+class LinkAllowlistError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+        this.name = 'LinkAllowlistError';
+    }
+}
+exports.LinkAllowlistError = LinkAllowlistError;
+exports.MAX_IDN_HOST_ALLOWLIST_ENTRIES = 50;
+/**
+ * Parse the `idn_host_allowlist` input (comma or newline separated hosts).
+ * Each entry may be written in Unicode or punycode; it is stored in the
+ * normalized ASCII (punycode) form that {@link explainLinkRejection} compares
+ * against. Schemes, paths, ports, credentials and wildcards are rejected so an
+ * entry can never be broader than one exact host.
+ *
+ * @throws {LinkAllowlistError} for malformed entries or more than
+ *         {@link MAX_IDN_HOST_ALLOWLIST_ENTRIES} entries.
+ */
+function parseIdnHostAllowlist(input) {
+    const raw = typeof input === 'string' ? input.split(/[\r\n,]+/) : Array.isArray(input) ? [...input] : [];
+    const hosts = [];
+    for (const entry of raw) {
+        const value = String(entry).trim();
+        if (!value || value.startsWith('#'))
+            continue;
+        if (/[/:@?#*\s\\]/.test(value)) {
+            throw new LinkAllowlistError('INVALID_ALLOWLIST_ENTRY', `Allowlist entries must be bare host names (no scheme, port, path, credentials, or wildcard): ${JSON.stringify(value)}`);
+        }
+        let hostname;
+        try {
+            hostname = new URL(`https://${value}`).hostname.toLowerCase();
+        }
+        catch {
+            throw new LinkAllowlistError('INVALID_ALLOWLIST_ENTRY', `Allowlist entry is not a valid host name: ${JSON.stringify(value)}`);
+        }
+        if (!hostname || hostname !== hostname.replace(/[^a-z0-9.-]/g, '')) {
+            throw new LinkAllowlistError('INVALID_ALLOWLIST_ENTRY', `Allowlist entry is not a valid host name: ${JSON.stringify(value)}`);
+        }
+        if (!hosts.includes(hostname))
+            hosts.push(hostname);
+        if (hosts.length > exports.MAX_IDN_HOST_ALLOWLIST_ENTRIES) {
+            throw new LinkAllowlistError('ALLOWLIST_TOO_LARGE', `At most ${exports.MAX_IDN_HOST_ALLOWLIST_ENTRIES} allowlisted hosts are supported.`);
+        }
+    }
+    return hosts;
+}
+/** Zero-width, bidi-control, soft-hyphen, and C0/C1 control characters. */
+// eslint-disable-next-line no-control-regex -- intentionally matches control characters to reject them in hosts
+const INVISIBLE_CHARS = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202F\u205F-\u206F\u3000\uFEFF]/;
+/** Host portion of the raw (unparsed) URL, so Unicode that the URL parser would silently fold stays visible. */
+function rawHostOf(url) {
+    const match = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url);
+    if (!match)
+        return '';
+    const authority = match[1];
+    const host = authority.slice(authority.lastIndexOf('@') + 1);
+    return host.startsWith('[') ? host : host.replace(/:\d*$/, '');
+}
+/**
+ * Why `url` may not be rendered as a clickable link, or `null` when it is
+ * safe. {@link isSafeExternalLink} is `explainLinkRejection(...) === null`.
+ */
+function explainLinkRejection(url, policy) {
+    if (typeof url !== 'string' || url.length === 0)
+        return 'invalid_url';
+    // Checked on the raw string: the URL parser silently strips tabs/newlines,
+    // so a hidden character would otherwise vanish before any later check.
+    if (INVISIBLE_CHARS.test(url))
+        return 'invisible_characters';
     let parsed;
     try {
         parsed = new URL(url);
     }
     catch {
-        return false;
+        return 'invalid_url';
     }
     if (parsed.protocol !== 'https:')
-        return false;
+        return 'not_https';
     if (parsed.username || parsed.password)
-        return false;
+        return 'embedded_credentials';
     const host = parsed.hostname.toLowerCase();
     if (BLOCKED_LINK_EXACT_HOSTS.has(host))
-        return false;
+        return 'blocked_host';
     for (const pattern of BLOCKED_LINK_HOSTS) {
         if (pattern.test(host))
-            return false;
+            return 'blocked_host';
     }
     // Issue #853: every caller in this codebase embeds the URL this check
     // approves directly as raw `[text](url)` Markdown (buildFaqLink, the
@@ -65663,8 +66949,42 @@ function isSafeExternalLink(url) {
     // needs them unencoded — a legitimate URL that needs one of these
     // characters should percent-encode it (`)` -> `%29`, etc).
     if (/[()\s`<>"']/.test(url))
-        return false;
-    return true;
+        return 'unsafe_characters';
+    // Issue #963: internationalized / confusable hosts.
+    const rawHost = rawHostOf(url);
+    const allowed = new Set((policy?.allowedIdnHosts ?? []).map((h) => h.toLowerCase()));
+    const allowlisted = allowed.has(host);
+    // eslint-disable-next-line no-control-regex -- ASCII-range test for non-ASCII (IDN) hosts
+    if (/[^\x00-\x7F]/.test(rawHost) || rawHost.includes('%')) {
+        if (!allowlisted)
+            return 'non_ascii_host';
+    }
+    if (host.split('.').some((label) => label.startsWith('xn--'))) {
+        if (!allowlisted)
+            return 'punycode_host';
+    }
+    return null;
+}
+/** One-line, actionable explanation of a {@link LinkRejectionReason} for logs. */
+function describeLinkRejection(reason) {
+    switch (reason) {
+        case 'invalid_url':
+            return 'is not a valid absolute URL';
+        case 'not_https':
+            return 'must use https://';
+        case 'embedded_credentials':
+            return 'must not contain embedded credentials';
+        case 'blocked_host':
+            return 'points at a private, loopback, link-local, or metadata host';
+        case 'unsafe_characters':
+            return 'contains characters that are unsafe in a Markdown link (percent-encode them)';
+        case 'invisible_characters':
+            return 'contains invisible, control, or bidirectional-override characters';
+        case 'non_ascii_host':
+            return 'has a non-ASCII host that could be a look-alike of another site; add the exact host to idn_host_allowlist if it is intentional';
+        case 'punycode_host':
+            return 'has a punycode (xn--) host that could be a look-alike of another site; add the exact host to idn_host_allowlist if it is intentional';
+    }
 }
 /**
  * Build a full FAQ deep link URL for a given anchor.
@@ -65677,9 +66997,9 @@ function isSafeExternalLink(url) {
  *                 silently so comment posting is never blocked by an
  *                 invalid or malicious override.
  */
-function buildFaqLink(anchor, baseUrl) {
+function buildFaqLink(anchor, baseUrl, policy) {
     let base = exports.DEFAULT_FAQ_BASE_URL;
-    if (baseUrl && isSafeExternalLink(baseUrl)) {
+    if (baseUrl && isSafeExternalLink(baseUrl, policy)) {
         base = baseUrl.replace(/\/$/, '');
     }
     return `${base}#${anchor}`;
@@ -65692,12 +67012,13 @@ function buildFaqLink(anchor, baseUrl) {
  *
  * @param checkLabel  The human-readable check label from the ValidationResult.
  * @param baseUrl     Optional FAQ base URL override.
+ * @param policy      Optional host policy (IDN allowlist, Issue #963).
  */
-function buildFaqLinkForCheck(checkLabel, baseUrl) {
+function buildFaqLinkForCheck(checkLabel, baseUrl, policy) {
     const anchor = getFaqAnchorForCheck(checkLabel);
     if (!anchor)
         return undefined;
-    return buildFaqLink(anchor, baseUrl);
+    return buildFaqLink(anchor, baseUrl, policy);
 }
 function inferStellarNetwork(horizonUrl) {
     const lower = horizonUrl.toLowerCase();
@@ -65890,15 +67211,15 @@ function buildExplorerAccountLink(stellarAddress, network, explorerBaseUrl) {
     const base = resolveExplorerBaseUrl(network, explorerBaseUrl);
     return `${base}/account/${encodeURIComponent(stellarAddress.trim())}`;
 }
-function buildAccountViewerLink(stellarAddress, network, dashboardUrl) {
-    if (dashboardUrl && !isValidDashboardUrl(dashboardUrl)) {
+function buildAccountViewerLink(stellarAddress, network, dashboardUrl, policy) {
+    if (dashboardUrl && !isValidDashboardUrl(dashboardUrl, policy)) {
         throw new Error('Invalid dashboard URL');
     }
     const params = new URLSearchParams({ network, account: stellarAddress });
     return `https://laboratory.stellar.org/#account-viewer?${params.toString()}`;
 }
-function buildChangeTrustLink(network, dashboardUrl) {
-    if (dashboardUrl && !isValidDashboardUrl(dashboardUrl)) {
+function buildChangeTrustLink(network, dashboardUrl, policy) {
+    if (dashboardUrl && !isValidDashboardUrl(dashboardUrl, policy)) {
         throw new Error('Invalid dashboard URL');
     }
     const params = new URLSearchParams({ network });
@@ -66021,8 +67342,8 @@ function buildSep0007PayLink(options) {
  * either the Stellar Laboratory builders or an explicitly trusted dashboard
  * host — never a plausible-looking but unrecognized one.
  */
-function isValidDashboardUrl(url) {
-    if (!isSafeExternalLink(url))
+function isValidDashboardUrl(url, policy) {
+    if (!isSafeExternalLink(url, policy))
         return false;
     try {
         const parsed = new URL(url);
@@ -66055,7 +67376,7 @@ function buildSep0010ChallengeSnippet(options) {
     if (!hasDashboard && !hasChallenge) {
         return undefined;
     }
-    if (hasDashboard && isValidDashboardUrl(options.dashboardUrl)) {
+    if (hasDashboard && isValidDashboardUrl(options.dashboardUrl, options.linkHostPolicy)) {
         const addrNote = options.stellarAddress ? ` for \`${options.stellarAddress}\`` : '';
         return (`**SEP-0010 wallet proof${addrNote}:** verify ownership via Freighter on the dashboard: ` +
             `[Open dashboard proof](${options.dashboardUrl}) — network **${network}**. ` +
@@ -66146,6 +67467,7 @@ exports.error = error;
 exports.buildInputsLogRecord = buildInputsLogRecord;
 exports.emitInputsLogRecord = emitInputsLogRecord;
 const core = __importStar(__nccwpck_require__(37484));
+const proxy_1 = __nccwpck_require__(28903);
 /**
  * Stable structured field keys that every structured log line must include
  * so automated triage can grep Wave CI failures (Issue #771).
@@ -66378,7 +67700,8 @@ function redactContractAddress(contractId) {
 function redactString(value) {
     if (!value)
         return value;
-    let masked = value.replace(PEM_PRIVATE_KEY_REGEX, '[REDACTED_PRIVATE_KEY]');
+    let masked = (0, proxy_1.redactProxyCredentials)(value);
+    masked = masked.replace(PEM_PRIVATE_KEY_REGEX, '[REDACTED_PRIVATE_KEY]');
     masked = masked.replace(SECRET_ASSIGNMENT_REGEX, (_match, prefix, rawValue) => {
         if (rawValue.startsWith('-----') || rawValue.startsWith('[REDACTED')) {
             return `${prefix}${rawValue}`;
@@ -67076,6 +68399,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.CHECKLIST_TRUSTLINE_KEY = exports.CHECKLIST_TRUSTLINE_LABEL_SUFFIX = exports.CHECKLIST_TRUSTLINE_LABEL_PREFIX = exports.CHECKLIST_LABEL_KEYS = exports.CHECKLIST_RESERVE_KEY = exports.CHECKLIST_FUND_KEY = exports.MAX_ASSET_TABLE_ROWS = exports.EMPTY_TABLE_CELL_PLACEHOLDER = void 0;
 exports.escapeMarkdownInline = escapeMarkdownInline;
 exports.inlineCode = inlineCode;
+exports.wrapMarkdownTableCell = wrapMarkdownTableCell;
 exports.tableCellText = tableCellText;
 exports.singleLineText = singleLineText;
 exports.inlineCodeCell = inlineCodeCell;
@@ -67094,6 +68418,39 @@ function escapeMarkdownInline(value) {
 }
 function inlineCode(value) {
     return `\`${value.replace(/`/g, '\\`')}\``;
+}
+/** Escape table delimiters and wrap a cell with explicit Markdown line breaks. */
+function wrapMarkdownTableCell(value, maxWidth = 80) {
+    if (!Number.isInteger(maxWidth) || maxWidth < 1) {
+        throw new Error('Markdown table cell width must be a positive integer.');
+    }
+    const safe = value.replace(/\r\n?|\n/g, ' ');
+    const words = safe.split(/\s+/).filter(Boolean);
+    const lines = [];
+    let line = '';
+    for (const word of words) {
+        let remaining = word;
+        while (remaining.length > maxWidth) {
+            if (line) {
+                lines.push(line);
+                line = '';
+            }
+            lines.push(remaining.slice(0, maxWidth));
+            remaining = remaining.slice(maxWidth);
+        }
+        if (!remaining)
+            continue;
+        if (line && line.length + 1 + remaining.length > maxWidth) {
+            lines.push(line);
+            line = remaining;
+        }
+        else {
+            line = line ? `${line} ${remaining}` : remaining;
+        }
+    }
+    if (line)
+        lines.push(line);
+    return lines.map((wrappedLine) => wrappedLine.replace(/\|/g, '&#124;')).join('<br>');
 }
 /**
  * Placeholder rendered in a table cell whose source value is missing or empty
@@ -68784,6 +70141,9 @@ function toActionOutputs(result, commentUrl, fullReportPath, extras = {}) {
         // truncation result (batch_summary_json can be far larger than
         // assets_trustline_status); single-address mode reports whether
         // assets_trustline_status itself was truncated.
+        // Issue #965 — overwritten by index.ts when diagnostics_zip_path is set.
+        diagnostics_zip_path: '',
+        diagnostics_zip_status: 'disabled',
         outputs_truncated: toBooleanOutput(assetsTrustlineStatusTruncation.truncated, 'outputs_truncated'),
     };
 }
@@ -69102,10 +70462,27 @@ function writeValidationJson(options) {
     fs.writeFileSync(absolutePath, JSON.stringify(payload, null, 2), 'utf8');
     return payload;
 }
+/**
+ * Serialize an ordered map as a JSON object, keys in map (input) order.
+ *
+ * A plain object cannot do this: JavaScript hoists integer-like keys ("123")
+ * ahead of the others and silently drops a `__proto__` key, so
+ * `JSON.stringify(obj)` would not list assignees in input order. A `Map`
+ * keeps first-insertion order (a later duplicate overwrites the value but
+ * keeps the original position), and this writes it out without reordering
+ * (Issue #964).
+ */
+function stringifyOrderedMap(entries) {
+    const parts = [];
+    for (const [key, value] of entries) {
+        parts.push(`${JSON.stringify(key)}:${JSON.stringify(value)}`);
+    }
+    return `{${parts.join(',')}}`;
+}
 function buildAssigneeResultsMap(subset) {
-    const assigneeResults = {};
+    const assigneeResults = new Map();
     for (const { assigneeLogin, stellarAddress, validationResult, validatedAt } of subset) {
-        assigneeResults[assigneeLogin] = {
+        assigneeResults.set(assigneeLogin, {
             ready: validationResult.valid,
             stellar_address: stellarAddress,
             xlm_balance: validationResult.xlmBalance,
@@ -69113,7 +70490,7 @@ function buildAssigneeResultsMap(subset) {
             trustline_exists: validationResult.trustlineExists,
             reason_code: validationResult.reasonCode ?? (validationResult.valid ? 'SUCCESS' : 'FAILED'),
             validated_at: validatedAt ?? new Date().toISOString(),
-        };
+        });
     }
     return assigneeResults;
 }
@@ -69126,14 +70503,14 @@ function buildMatrixOutputs(results) {
     // payloads, so the included-assignee count is bounded against *its*
     // budget, then matrixReadyMap is built from that exact same subset so the
     // two maps never disagree about which assignees are present.
-    const { json: assigneeResultsJson, truncated, includedCount, totalCount } = truncateJsonArray(results, (subset) => JSON.stringify(buildAssigneeResultsMap(subset)));
-    const readyMap = {};
+    const { json: assigneeResultsJson, truncated, includedCount, totalCount } = truncateJsonArray(results, (subset) => stringifyOrderedMap(buildAssigneeResultsMap(subset)));
+    const readyMap = new Map();
     for (const { assigneeLogin, validationResult } of results.slice(0, includedCount)) {
-        readyMap[assigneeLogin] = validationResult.valid;
+        readyMap.set(assigneeLogin, validationResult.valid);
     }
     return {
         assigneeResultsJson,
-        matrixReadyMap: JSON.stringify(readyMap),
+        matrixReadyMap: stringifyOrderedMap(readyMap),
         truncated,
         includedCount,
         totalCount,
@@ -69272,15 +70649,17 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.REQUIRED_LABELS_INVALID_CODE = exports.REQUIRED_LABELS_MAX_LENGTH = exports.REQUIRED_LABELS_MAX_COUNT = exports.REASON_CODE_REQUIRED_LABELS_MISSING = exports.PreflightError = exports.REASON_CODE_ISSUES_WRITE_MISSING = void 0;
+exports.REQUIRED_LABELS_INVALID_CODE = exports.REQUIRED_LABELS_MAX_LENGTH = exports.REQUIRED_LABELS_MAX_COUNT = exports.REASON_CODE_REQUIRED_LABELS_MISSING = exports.OWNERSHIP_WARNING_PATH_LIMIT = exports.PreflightError = exports.REASON_CODE_ISSUES_WRITE_MISSING = void 0;
 exports.runIssuesPreflight = runIssuesPreflight;
 exports.formatMissingPermissionsDryRun = formatMissingPermissionsDryRun;
 exports.runHorizonHealthProbe = runHorizonHealthProbe;
 exports.probeHorizonUrl = probeHorizonUrl;
+exports.evaluateOwnershipPreflight = evaluateOwnershipPreflight;
 exports.parseRequiredLabels = parseRequiredLabels;
 exports.evaluateRequiredLabels = evaluateRequiredLabels;
 const github = __importStar(__nccwpck_require__(93228));
 const comment_1 = __nccwpck_require__(62246);
+const codeowners_1 = __nccwpck_require__(83586);
 /**
  * #732 — cataloged reason code emitted when the token lacks `issues: write`.
  * Must match the entry in `schemas/reason-codes.json`.
@@ -69508,6 +70887,48 @@ function extractHttpStatus(error) {
         }
     }
     return undefined;
+}
+// ---------------------------------------------------------------------------
+// Ownership coverage preflight (Issue #966)
+//
+// Reports touched paths that no CODEOWNERS rule covers. Generated output
+// (`dist/`, `coverage/`) is ignored by default so build artifacts never
+// produce a false "missing owner" warning on a Wave PR.
+// ---------------------------------------------------------------------------
+/** Most uncovered paths named in a single warning line. */
+exports.OWNERSHIP_WARNING_PATH_LIMIT = 10;
+/**
+ * Evaluate ownership coverage for the paths a PR touches.
+ *
+ * By default `dist/` and `coverage/` are ignored; pass `options.ignorePatterns`
+ * to add more (see docs/MAINTAINER_CHECKLIST.md#ignoring-generated-paths) or
+ * `{ ignoreGenerated: false }` to check everything.
+ *
+ * @throws {CodeownersIgnoreError} when `options.ignorePatterns` is malformed or oversized.
+ */
+function evaluateOwnershipPreflight(touchedPaths, rules, options = {}) {
+    const effective = {
+        ignoreGenerated: options.ignoreGenerated ?? true,
+        ignorePatterns: options.ignorePatterns ?? [],
+    };
+    const result = (0, codeowners_1.checkCodeownersCoverage)(touchedPaths, rules, effective);
+    const ignored = result.ignored ?? [];
+    const warnings = [];
+    if (result.uncovered.length > 0) {
+        const shown = result.uncovered.slice(0, exports.OWNERSHIP_WARNING_PATH_LIMIT).join(', ');
+        const more = result.uncovered.length > exports.OWNERSHIP_WARNING_PATH_LIMIT
+            ? ` (+${result.uncovered.length - exports.OWNERSHIP_WARNING_PATH_LIMIT} more)`
+            : '';
+        warnings.push(result.missingCodeowners
+            ? `No CODEOWNERS rules were found, so ${result.uncovered.length} touched path(s) have no reviewer: ${shown}${more}`
+            : `${result.uncovered.length} touched path(s) have no CODEOWNERS owner: ${shown}${more}`);
+    }
+    return {
+        warnings,
+        uncovered: result.uncovered,
+        ignored,
+        missingCodeowners: result.missingCodeowners,
+    };
 }
 // ---------------------------------------------------------------------------
 // Issue #955 — required-label presence gate
@@ -69994,6 +71415,8 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.redactProxyCredentials = redactProxyCredentials;
+exports.safeProxyErrorMessage = safeProxyErrorMessage;
 exports.redactProxyUrl = redactProxyUrl;
 exports.validateProxyUrl = validateProxyUrl;
 exports.getProxyConfig = getProxyConfig;
@@ -70019,6 +71442,22 @@ const https_proxy_agent_1 = __nccwpck_require__(3669);
 const url_1 = __nccwpck_require__(87016);
 const logger_1 = __nccwpck_require__(86999);
 const ssrf_1 = __nccwpck_require__(19681);
+const PROXY_URL_WITH_USERINFO = /([a-z][a-z\d+.-]*:\/\/)([^\s/]+)@/gi;
+/**
+ * Mask URL userinfo in arbitrary error text while retaining the scheme and
+ * proxy host. This intentionally works on malformed URLs too, since the
+ * value commonly arrives inside a client error message rather than alone.
+ */
+function redactProxyCredentials(value) {
+    if (!value)
+        return value;
+    return value.replace(PROXY_URL_WITH_USERINFO, '$1***@');
+}
+/** Normalize an unknown thrown value to safe, credential-redacted text. */
+function safeProxyErrorMessage(error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return redactProxyCredentials(message);
+}
 /**
  * Redact userinfo from a proxy URL for safe logging.
  *
@@ -70813,32 +72252,6 @@ function assertExhaustiveReasonCode(code) {
 
 "use strict";
 
-/**
- * Advanced retry and rate-limiting strategies for resilient API interactions.
- *
- * Wave #26: GitHub Check Runs integration — resilience layer now surfaces
- * circuit-breaker state changes and per-attempt outcomes as GitHub Check Run
- * annotations so operators can observe retry / fallback activity directly in
- * the Actions UI rather than only in debug logs.
- *
- * Wave #36: Horizon HTTP mock matrix — deterministic per-scenario mock
- * factories (timeout, rate-limit, outage, success) for use in unit tests and
- * local dev without a live Horizon endpoint.
- *
- * Issue #888: Half-open probe budget — the circuit breaker now enforces a
- * configurable limit on the number of concurrent probe calls permitted while
- * the circuit is in half-open state. Without this guard, a burst of parallel
- * callers (e.g. a Wave batch run) can all pass the half-open gate
- * simultaneously and stampede a recovering Horizon endpoint. The budget is
- * enforced by tracking `halfOpenProbesInFlight`; calls beyond the budget
- * receive a `CircuitOpenError` immediately (fast-fail), identical to full-open
- * behavior. See `CircuitBreakerOptions.halfOpenMaxProbes` and
- * `docs/ARCHITECTURE.md#circuit-breaker-half-open-probe-budget`.
- *
- * Also exposes a local CLI check command that exercises the full resilience
- * pipeline against a live or stubbed Horizon endpoint (with optional secondary
- * Horizon failover).
- */
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -70873,7 +72286,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.HttpMockMatrix = exports.CircuitOpenError = exports.CircuitBreaker = exports.DEFAULT_MAX_RETRY_AFTER_MS = exports.RateLimiter = exports.DEFAULT_CRON_BACKOFF_POLICY = exports.HORIZON_DEGRADED_REASON_CODES = exports.DEFAULT_RETRY_POLICY = exports.RateBudgetTracker = exports.RateBudgetExhaustedError = void 0;
+exports.HttpMockMatrix = exports.CircuitOpenError = exports.CircuitBreaker = exports.DEFAULT_MAX_RETRY_AFTER_MS = exports.RateLimiter = exports.DEFAULT_CRON_BACKOFF_POLICY = exports.HORIZON_DEGRADED_REASON_CODES = exports.CircuitOpenDurationTracker = exports.DEFAULT_RETRY_POLICY = exports.RateBudgetTracker = exports.RateBudgetExhaustedError = void 0;
 exports.calculateBackoffDelay = calculateBackoffDelay;
 exports.addJitter = addJitter;
 exports.isHorizonDegradedReasonCode = isHorizonDegradedReasonCode;
@@ -70887,6 +72300,33 @@ exports.annotateRateLimit = annotateRateLimit;
 exports.annotateFallback = annotateFallback;
 exports.annotateCircuitOpen = annotateCircuitOpen;
 exports.runCliCheck = runCliCheck;
+const metrics_1 = __nccwpck_require__(35670);
+/**
+ * Advanced retry and rate-limiting strategies for resilient API interactions.
+ *
+ * Wave #26: GitHub Check Runs integration — resilience layer now surfaces
+ * circuit-breaker state changes and per-attempt outcomes as GitHub Check Run
+ * annotations so operators can observe retry / fallback activity directly in
+ * the Actions UI rather than only in debug logs.
+ *
+ * Wave #36: Horizon HTTP mock matrix — deterministic per-scenario mock
+ * factories (timeout, rate-limit, outage, success) for use in unit tests and
+ * local dev without a live Horizon endpoint.
+ *
+ * Issue #888: Half-open probe budget — the circuit breaker now enforces a
+ * configurable limit on the number of concurrent probe calls permitted while
+ * the circuit is in half-open state. Without this guard, a burst of parallel
+ * callers (e.g. a Wave batch run) can all pass the half-open gate
+ * simultaneously and stampede a recovering Horizon endpoint. The budget is
+ * enforced by tracking `halfOpenProbesInFlight`; calls beyond the budget
+ * receive a `CircuitOpenError` immediately (fast-fail), identical to full-open
+ * behavior. See `CircuitBreakerOptions.halfOpenMaxProbes` and
+ * `docs/ARCHITECTURE.md#circuit-breaker-half-open-probe-budget`.
+ *
+ * Also exposes a local CLI check command that exercises the full resilience
+ * pipeline against a live or stubbed Horizon endpoint (with optional secondary
+ * Horizon failover).
+ */
 const core = __importStar(__nccwpck_require__(37484));
 const links_1 = __nccwpck_require__(73346);
 // ---------------------------------------------------------------------------
@@ -70948,6 +72388,38 @@ exports.DEFAULT_RETRY_POLICY = {
     timeoutMs: 15000,
     maxTotalWaitMs: 120000,
 };
+/**
+ * Records how long a named circuit remains open. Repeated open notifications
+ * are idempotent; closing a circuit that was not open does nothing.
+ */
+class CircuitOpenDurationTracker {
+    constructor(circuitName, metrics = metrics_1.globalMetrics, now = Date.now) {
+        this.circuitName = circuitName;
+        this.metrics = metrics;
+        this.now = now;
+        if (!circuitName.trim())
+            throw new Error('Circuit name must not be empty.');
+    }
+    open() {
+        if (this.openedAt === undefined)
+            this.openedAt = this.now();
+    }
+    /** Returns the recorded duration in ms, or null when no open period existed. */
+    close() {
+        if (this.openedAt === undefined)
+            return null;
+        const durationMs = Math.max(0, this.now() - this.openedAt);
+        this.openedAt = undefined;
+        this.metrics.recordMetric('circuit_open_duration', durationMs, 'ms', {
+            circuit: this.circuitName,
+        });
+        return durationMs;
+    }
+    isOpen() {
+        return this.openedAt !== undefined;
+    }
+}
+exports.CircuitOpenDurationTracker = CircuitOpenDurationTracker;
 /**
  * Calculate the delay for a retry attempt using exponential backoff.
  */

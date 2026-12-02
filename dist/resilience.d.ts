@@ -1,30 +1,4 @@
 import { MetricsCollector } from './metrics';
-/**
- * Advanced retry and rate-limiting strategies for resilient API interactions.
- *
- * Wave #26: GitHub Check Runs integration — resilience layer now surfaces
- * circuit-breaker state changes and per-attempt outcomes as GitHub Check Run
- * annotations so operators can observe retry / fallback activity directly in
- * the Actions UI rather than only in debug logs.
- *
- * Wave #36: Horizon HTTP mock matrix — deterministic per-scenario mock
- * factories (timeout, rate-limit, outage, success) for use in unit tests and
- * local dev without a live Horizon endpoint.
- *
- * Issue #888: Half-open probe budget — the circuit breaker now enforces a
- * configurable limit on the number of concurrent probe calls permitted while
- * the circuit is in half-open state. Without this guard, a burst of parallel
- * callers (e.g. a Wave batch run) can all pass the half-open gate
- * simultaneously and stampede a recovering Horizon endpoint. The budget is
- * enforced by tracking `halfOpenProbesInFlight`; calls beyond the budget
- * receive a `CircuitOpenError` immediately (fast-fail), identical to full-open
- * behavior. See `CircuitBreakerOptions.halfOpenMaxProbes` and
- * `docs/ARCHITECTURE.md#circuit-breaker-half-open-probe-budget`.
- *
- * Also exposes a local CLI check command that exercises the full resilience
- * pipeline against a live or stubbed Horizon endpoint (with optional secondary
- * Horizon failover).
- */
 export declare class RateBudgetExhaustedError extends Error {
     statusCode: number;
     retryable: boolean;

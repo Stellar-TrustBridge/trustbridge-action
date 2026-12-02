@@ -304,6 +304,14 @@ export interface ActionOutputs {
      * `if: steps.trustbridge.outputs.outputs_truncated == 'true'`.
      */
     outputs_truncated: string;
+    /**
+     * Issue #965 — absolute path of the optional diagnostics bundle when one was
+     * written this run, empty otherwise. index.ts publishes the real value after
+     * the run; this default keeps the output contract total.
+     */
+    diagnostics_zip_path: string;
+    /** Issue #965 — outcome code of the diagnostics bundle (default `disabled`). */
+    diagnostics_zip_status: string;
 }
 export declare function toActionOutputs(result: ValidationResult, commentUrl?: string, fullReportPath?: string, extras?: ActionOutputExtras): ActionOutputs;
 /** One path-aware schema violation found in a structured action output. */

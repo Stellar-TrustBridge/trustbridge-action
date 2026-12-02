@@ -81,7 +81,42 @@ export declare function getFaqAnchorForCheck(checkLabel: string): FaqAnchor | un
  * Markdown `[text](url)` link early and let the rest of the string inject
  * arbitrary Markdown.
  */
-export declare function isSafeExternalLink(url: string): boolean;
+export declare function isSafeExternalLink(url: string, policy?: LinkHostPolicy): boolean;
+/**
+ * Stable, documented reasons a link is rejected (docs/USAGE.md#link-host-safety).
+ */
+export type LinkRejectionReason = 'invalid_url' | 'not_https' | 'embedded_credentials' | 'blocked_host' | 'unsafe_characters' | 'invisible_characters' | 'non_ascii_host' | 'punycode_host';
+export interface LinkHostPolicy {
+    /**
+     * Exact hosts (punycode/ASCII form, lowercase) permitted to be
+     * internationalized. Build with {@link parseIdnHostAllowlist}. Empty or
+     * omitted means every non-ASCII or punycode host is rejected.
+     */
+    allowedIdnHosts?: readonly string[];
+}
+export declare class LinkAllowlistError extends Error {
+    readonly code: 'INVALID_ALLOWLIST_ENTRY' | 'ALLOWLIST_TOO_LARGE';
+    constructor(code: 'INVALID_ALLOWLIST_ENTRY' | 'ALLOWLIST_TOO_LARGE', message: string);
+}
+export declare const MAX_IDN_HOST_ALLOWLIST_ENTRIES = 50;
+/**
+ * Parse the `idn_host_allowlist` input (comma or newline separated hosts).
+ * Each entry may be written in Unicode or punycode; it is stored in the
+ * normalized ASCII (punycode) form that {@link explainLinkRejection} compares
+ * against. Schemes, paths, ports, credentials and wildcards are rejected so an
+ * entry can never be broader than one exact host.
+ *
+ * @throws {LinkAllowlistError} for malformed entries or more than
+ *         {@link MAX_IDN_HOST_ALLOWLIST_ENTRIES} entries.
+ */
+export declare function parseIdnHostAllowlist(input: string | readonly string[] | undefined): string[];
+/**
+ * Why `url` may not be rendered as a clickable link, or `null` when it is
+ * safe. {@link isSafeExternalLink} is `explainLinkRejection(...) === null`.
+ */
+export declare function explainLinkRejection(url: string, policy?: LinkHostPolicy): LinkRejectionReason | null;
+/** One-line, actionable explanation of a {@link LinkRejectionReason} for logs. */
+export declare function describeLinkRejection(reason: LinkRejectionReason): string;
 /**
  * Build a full FAQ deep link URL for a given anchor.
  *
@@ -93,7 +128,7 @@ export declare function isSafeExternalLink(url: string): boolean;
  *                 silently so comment posting is never blocked by an
  *                 invalid or malicious override.
  */
-export declare function buildFaqLink(anchor: FaqAnchor, baseUrl?: string): string;
+export declare function buildFaqLink(anchor: FaqAnchor, baseUrl?: string, policy?: LinkHostPolicy): string;
 /**
  * Build a FAQ deep link for a check label, resolving the anchor automatically.
  *
@@ -102,8 +137,9 @@ export declare function buildFaqLink(anchor: FaqAnchor, baseUrl?: string): strin
  *
  * @param checkLabel  The human-readable check label from the ValidationResult.
  * @param baseUrl     Optional FAQ base URL override.
+ * @param policy      Optional host policy (IDN allowlist, Issue #963).
  */
-export declare function buildFaqLinkForCheck(checkLabel: string, baseUrl?: string): string | undefined;
+export declare function buildFaqLinkForCheck(checkLabel: string, baseUrl?: string, policy?: LinkHostPolicy): string | undefined;
 export type StellarNetwork = 'public' | 'testnet';
 export declare function inferStellarNetwork(horizonUrl: string): StellarNetwork;
 /**
@@ -203,8 +239,8 @@ export declare function resolveExplorerBaseUrl(network: StellarNetwork, override
  * honoring a validated override.
  */
 export declare function buildExplorerAccountLink(stellarAddress: string, network: StellarNetwork, explorerBaseUrl?: string): string;
-export declare function buildAccountViewerLink(stellarAddress: string, network: StellarNetwork, dashboardUrl?: string): string;
-export declare function buildChangeTrustLink(network: StellarNetwork, dashboardUrl?: string): string;
+export declare function buildAccountViewerLink(stellarAddress: string, network: StellarNetwork, dashboardUrl?: string, policy?: LinkHostPolicy): string;
+export declare function buildChangeTrustLink(network: StellarNetwork, dashboardUrl?: string, policy?: LinkHostPolicy): string;
 export declare function buildLobstrLink(): string;
 /**
  * Options for building a SEP-0007 `tx` deep link.
@@ -315,6 +351,8 @@ export interface Sep0010ChallengeOptions {
     network?: StellarNetwork;
     /** Stellar G-address being verified (for link text). */
     stellarAddress?: string;
+    /** Host policy for the dashboard URL (IDN allowlist, Issue #963). */
+    linkHostPolicy?: LinkHostPolicy;
 }
 /**
  * Validate a dashboard URL for SEP-0010 proof links. Must be https, no SSRF
@@ -325,7 +363,7 @@ export interface Sep0010ChallengeOptions {
  * either the Stellar Laboratory builders or an explicitly trusted dashboard
  * host — never a plausible-looking but unrecognized one.
  */
-export declare function isValidDashboardUrl(url: string): boolean;
+export declare function isValidDashboardUrl(url: string, policy?: LinkHostPolicy): boolean;
 /**
  * Build a markdown snippet for SEP-0010 proof of wallet control.
  *

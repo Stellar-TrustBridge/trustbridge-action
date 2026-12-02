@@ -204,6 +204,29 @@ export interface BatchRunOptions {
 export declare const MIN_BATCH_CONCURRENCY = 1;
 /** Upper bound for {@link BatchRunOptions.maxConcurrency}. */
 export declare const MAX_BATCH_CONCURRENCY = 20;
+/** Most addresses accepted in one batch run. Larger inputs fail with `BATCH_INPUT_TOO_LARGE`. */
+export declare const MAX_BATCH_ADDRESSES = 1000;
+export type BatchInputErrorCode = 'BATCH_INPUT_EMPTY' | 'BATCH_INPUT_INVALID_JSON' | 'BATCH_INPUT_NOT_ARRAY' | 'BATCH_INPUT_ITEM_NOT_STRING' | 'BATCH_INPUT_NO_ENTRIES' | 'BATCH_INPUT_TOO_LARGE';
+/** Malformed or oversized `stellar_addresses`; `code` is stable and documented. */
+export declare class BatchInputError extends Error {
+    readonly code: BatchInputErrorCode;
+    constructor(code: BatchInputErrorCode, message: string);
+}
+export type BatchOrderingErrorCode = 'BATCH_ORDER_COUNT_MISMATCH' | 'BATCH_ORDER_ROW_MISSING' | 'BATCH_ORDER_ADDRESS_MISMATCH';
+/** A batch result list that does not line up with its input addresses. */
+export declare class BatchOrderingError extends Error {
+    readonly code: BatchOrderingErrorCode;
+    readonly index?: number | undefined;
+    constructor(code: BatchOrderingErrorCode, message: string, index?: number | undefined);
+}
+/**
+ * Assert `results[i]` belongs to `addresses[i]` for every index.
+ *
+ * @throws {BatchOrderingError} `BATCH_ORDER_COUNT_MISMATCH`,
+ *   `BATCH_ORDER_ROW_MISSING` or `BATCH_ORDER_ADDRESS_MISMATCH` (with the
+ *   offending `index`).
+ */
+export declare function verifyBatchOrdering(addresses: readonly string[], results: ReadonlyArray<BatchAddressResult | undefined>): void;
 /**
  * Parse the `stellar_addresses` input into a deduplicated list of addresses.
  *

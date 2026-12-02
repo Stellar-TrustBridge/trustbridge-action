@@ -61,8 +61,6 @@ import { configureTraceSampling } from './tracing';
 import { capSnoozeWindow } from './snooze';
 import { inferStellarNetworkPreset } from './links';
 import { formatFailureSummary, isJobSummaryAvailable, listSkippedCheckKinds } from './summary';
-import { setValidationOutputs, AssetTrustlineStatus, truncateJsonArray, resolveOutputTransport } from './outputs';
-import { logger, emitInputsLogRecord } from './logger';
 import {
   describeLinkRejection,
   explainLinkRejection,

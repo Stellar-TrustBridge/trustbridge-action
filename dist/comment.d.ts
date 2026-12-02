@@ -1,5 +1,6 @@
 import * as github from "@actions/github";
 import { CheckConfig, ValidationResult } from "./checks";
+import { type LinkHostPolicy } from './links';
 import { type AssetTrustlineRow } from './markdown';
 import { MetricsCollector } from './metrics';
 import { CommentReaction, type SnoozeState } from './snooze';
@@ -64,6 +65,11 @@ export interface CommentConfig extends CheckConfig {
      * default silently so comment posting is never blocked. (Issue #104)
      */
     docsBaseUrl?: string;
+    /**
+     * Host policy applied to `docsBaseUrl` and `sep0010DashboardUrl`: look-alike
+     * (non-ASCII / punycode) hosts are rejected unless allowlisted here (Issue #963).
+     */
+    linkHostPolicy?: LinkHostPolicy;
     /**
      * Delta vs previous validation run (Issue #148). When present, a delta
      * section is appended to the comment showing newly-passed/failed checks.

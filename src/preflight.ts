@@ -478,7 +478,10 @@ export function evaluateOwnershipPreflight(
     uncovered: result.uncovered,
     ignored,
     missingCodeowners: result.missingCodeowners,
+  };
+}
 
+// ---------------------------------------------------------------------------
 // Issue #955 — required-label presence gate
 // ---------------------------------------------------------------------------
 

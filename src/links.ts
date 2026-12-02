@@ -230,6 +230,7 @@ export function parseIdnHostAllowlist(input: string | readonly string[] | undefi
 }
 
 /** Zero-width, bidi-control, soft-hyphen, and C0/C1 control characters. */
+// eslint-disable-next-line no-control-regex -- intentionally matches control characters to reject them in hosts
 const INVISIBLE_CHARS = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202F\u205F-\u206F\u3000\uFEFF]/;
 
 /** Host portion of the raw (unparsed) URL, so Unicode that the URL parser would silently fold stays visible. */
@@ -277,6 +278,7 @@ export function explainLinkRejection(url: string, policy?: LinkHostPolicy): Link
   const rawHost = rawHostOf(url);
   const allowed = new Set((policy?.allowedIdnHosts ?? []).map((h) => h.toLowerCase()));
   const allowlisted = allowed.has(host);
+  // eslint-disable-next-line no-control-regex -- ASCII-range test for non-ASCII (IDN) hosts
   if (/[^\x00-\x7F]/.test(rawHost) || rawHost.includes('%')) {
     if (!allowlisted) return 'non_ascii_host';
   }

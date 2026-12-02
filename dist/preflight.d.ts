@@ -61,6 +61,7 @@
  *   `reason_code` `issues_write_missing` so `index.ts` can emit it as an
  *   output before `core.setFailed`.
  */
+import { CodeownersIgnoreOptions, CodeownersRule } from './codeowners';
 /**
  * #732 — cataloged reason code emitted when the token lacks `issues: write`.
  * Must match the entry in `schemas/reason-codes.json`.
@@ -159,6 +160,28 @@ export interface ProbeResult {
     status?: number;
 }
 export declare function probeHorizonUrl(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<ProbeResult>;
+/** Most uncovered paths named in a single warning line. */
+export declare const OWNERSHIP_WARNING_PATH_LIMIT = 10;
+export interface OwnershipPreflightResult {
+    /** Human-readable warnings; empty when every non-ignored path has an owner. */
+    warnings: string[];
+    /** Non-ignored paths without an owner. */
+    uncovered: string[];
+    /** Paths skipped as generated output. */
+    ignored: string[];
+    /** True when no CODEOWNERS rules were available to check against. */
+    missingCodeowners: boolean;
+}
+/**
+ * Evaluate ownership coverage for the paths a PR touches.
+ *
+ * By default `dist/` and `coverage/` are ignored; pass `options.ignorePatterns`
+ * to add more (see docs/MAINTAINER_CHECKLIST.md#ignoring-generated-paths) or
+ * `{ ignoreGenerated: false }` to check everything.
+ *
+ * @throws {CodeownersIgnoreError} when `options.ignorePatterns` is malformed or oversized.
+ */
+export declare function evaluateOwnershipPreflight(touchedPaths: string[], rules: CodeownersRule[], options?: CodeownersIgnoreOptions): OwnershipPreflightResult;
 /** Cataloged reason code emitted when a required label is absent. */
 export declare const REASON_CODE_REQUIRED_LABELS_MISSING = "REQUIRED_LABELS_MISSING";
 /** Max number of labels accepted by `required_labels`. */

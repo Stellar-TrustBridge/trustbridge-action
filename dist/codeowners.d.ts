@@ -28,6 +28,38 @@ export declare function parseCodeownersRules(content: string): CodeownersRule[];
  * Returns the matching rule (last match wins, per GitHub semantics) or null.
  */
 export declare function findCoveringRule(filePath: string, rules: CodeownersRule[]): CodeownersRule | null;
+/** Generated-output locations ignored when `ignoreGenerated` is requested. */
+export declare const DEFAULT_GENERATED_PATH_PATTERNS: readonly string[];
+/** Upper bounds so a hostile or mistyped input cannot build a huge matcher. */
+export declare const MAX_IGNORE_PATTERNS = 100;
+export declare const MAX_IGNORE_PATTERN_LENGTH = 200;
+export type CodeownersIgnoreErrorCode = 'IGNORE_PATTERN_INVALID' | 'IGNORE_PATTERN_TOO_LONG' | 'IGNORE_TOO_MANY_PATTERNS';
+/** Thrown for malformed or oversized ignore patterns; `code` is stable and documented. */
+export declare class CodeownersIgnoreError extends Error {
+    readonly code: CodeownersIgnoreErrorCode;
+    constructor(code: CodeownersIgnoreErrorCode, message: string);
+}
+/**
+ * Normalize ignore patterns from a comma/newline separated string or an array.
+ * Blank entries and `#` comments are skipped; the rest are validated.
+ *
+ * @throws {CodeownersIgnoreError} on malformed or oversized input.
+ */
+export declare function parseIgnorePatterns(input: string | readonly string[] | undefined): string[];
+export interface CompiledIgnorePattern {
+    pattern: string;
+    matcher: RegExp;
+}
+export declare function compileIgnorePatterns(patterns: readonly string[]): CompiledIgnorePattern[];
+/** Return the first ignore pattern matching `filePath`, or `null`. */
+export declare function findIgnoringPattern(filePath: string, compiled: readonly CompiledIgnorePattern[]): string | null;
+export declare function isIgnoredPath(filePath: string, patterns: readonly string[]): boolean;
+export interface CodeownersIgnoreOptions {
+    /** Extra ignore patterns (see {@link parseIgnorePatterns} for the syntax). */
+    ignorePatterns?: string | readonly string[];
+    /** Also ignore {@link DEFAULT_GENERATED_PATH_PATTERNS} (`dist/`, `coverage/`). */
+    ignoreGenerated?: boolean;
+}
 export interface CodeownersCoverageResult {
     /** Paths that have at least one owner. */
     covered: string[];
@@ -35,12 +67,22 @@ export interface CodeownersCoverageResult {
     uncovered: string[];
     /** True when no CODEOWNERS rules were loaded at all. */
     missingCodeowners: boolean;
+    /**
+     * Paths skipped because they match an ignore pattern (Issue #966). Only
+     * present when ignoring was requested via {@link CodeownersIgnoreOptions}.
+     */
+    ignored?: string[];
 }
 /**
  * Check reviewer coverage for a set of TrustBridge-touched paths against parsed
  * CODEOWNERS rules. Used by preflight to surface missing reviewer coverage.
+ *
+ * Pass `options` to skip generated output such as `dist/` and `coverage/`
+ * (Issue #966). Without options the behavior is unchanged.
+ *
+ * @throws {CodeownersIgnoreError} when `options.ignorePatterns` is malformed.
  */
-export declare function checkCodeownersCoverage(touchedPaths: string[], rules: CodeownersRule[]): CodeownersCoverageResult;
+export declare function checkCodeownersCoverage(touchedPaths: string[], rules: CodeownersRule[], options?: CodeownersIgnoreOptions): CodeownersCoverageResult;
 /**
  * Per-file detail produced by {@link checkCodeownersCoverageWithDetail}.
  */
@@ -76,12 +118,18 @@ export interface CodeownersCoverageDetail {
  *
  * @param touchedPaths - File paths relative to the repository root.
  * @param rules        - Parsed rules in file order (first → last).
+ * @param options      - Optional generated-path ignores (Issue #966). Ignored
+ *                       paths appear only in `ignored`, never in `details`.
  */
-export declare function checkCodeownersCoverageWithDetail(touchedPaths: string[], rules: CodeownersRule[]): {
+export declare function checkCodeownersCoverageWithDetail(touchedPaths: string[], rules: CodeownersRule[], options?: CodeownersIgnoreOptions): {
     details: CodeownersCoverageDetail[];
     covered: string[];
     uncovered: string[];
     missingCodeowners: boolean;
+    ignored?: Array<{
+        filePath: string;
+        pattern: string;
+    }>;
 };
 /**
  * Build a human-readable note for a preflight PR comment that cites the

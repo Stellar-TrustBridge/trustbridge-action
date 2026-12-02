@@ -26,7 +26,6 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { redactStellarAddress, redactHorizonUrl, redactString } from './logger';
 
 import * as crypto from 'crypto';
 import {
@@ -967,6 +966,7 @@ export function writeDiagnosticsZip(options: DiagnosticsZipOptions): Diagnostics
       message: `Could not write diagnostics bundle to ${resolved}${hint}: ${redactBundleText(err instanceof Error ? err.message : String(err))}`,
     };
   }
+}
 
 /**
  * Render captured plugin stderr (Issue #954) as a Markdown diagnostics

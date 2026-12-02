@@ -2,6 +2,8 @@ import { ValidationResult } from './checks';
 import { Locale } from './i18n';
 export declare function escapeMarkdownInline(value: string): string;
 export declare function inlineCode(value: string): string;
+/** Escape table delimiters and wrap a cell with explicit Markdown line breaks. */
+export declare function wrapMarkdownTableCell(value: string, maxWidth?: number): string;
 /**
  * Placeholder rendered in a table cell whose source value is missing or empty
  * (Issue #921). An empty cell or an empty code span (`` `` ``) reads as

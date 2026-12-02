@@ -187,6 +187,105 @@ export declare function buildSponsorshipDiagnostics(sponsorshipInfo?: {
     met: boolean;
     subentryCount: number;
 }): string;
+/** Default cap on the finished zip, in bytes. */
+export declare const DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES: number;
+/** Smallest cap that can hold the mandatory `manifest.json` + `inputs.json`. */
+export declare const DIAGNOSTICS_ZIP_MIN_BYTES: number;
+/** Hard ceiling for the cap, so a typo cannot ask for an unbounded artifact. */
+export declare const DIAGNOSTICS_ZIP_MAX_BYTES_CEILING: number;
+/** Any single bundled text file is truncated to this many bytes. */
+export declare const DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES: number;
+export declare const DIAGNOSTICS_ZIP_MANIFEST_SCHEMA = "trustbridge.diagnostics.bundle/v1";
+/**
+ * Stable, documented outcome codes (docs/TROUBLESHOOTING.md#diagnostics-bundle).
+ * Surfaced as the `diagnostics_zip_status` output.
+ */
+export declare const DIAGNOSTICS_ZIP_REASONS: {
+    readonly written: "written";
+    readonly unchanged: "unchanged";
+    readonly disabled: "disabled";
+    readonly invalidPath: "invalid_path";
+    readonly invalidMaxBytes: "invalid_max_bytes";
+    readonly tooLarge: "too_large";
+    readonly writeFailed: "write_failed";
+};
+export type DiagnosticsZipReason = (typeof DIAGNOSTICS_ZIP_REASONS)[keyof typeof DIAGNOSTICS_ZIP_REASONS];
+export declare class DiagnosticsZipError extends Error {
+    readonly reason: DiagnosticsZipReason;
+    constructor(reason: DiagnosticsZipReason, message: string);
+}
+export interface DiagnosticsZipExtraFile {
+    /** File name inside `extra/` (letters, digits, `.`, `_`, `-`; max 64 chars). */
+    name: string;
+    content: string;
+}
+export interface DiagnosticsZipOptions {
+    config: DiagnosticsConfig;
+    /** Destination, relative to the workspace (or absolute inside it). Must end in `.zip`. */
+    outputPath: string;
+    /** Size cap for the finished archive. Defaults to {@link DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES}. */
+    maxBytes?: number;
+    /** Workspace root the output must stay inside. Defaults to `GITHUB_WORKSPACE`, then `cwd`. */
+    workspaceRoot?: string;
+    /** Extra text files (for example a log tail); redacted and size-capped like everything else. */
+    extraFiles?: DiagnosticsZipExtraFile[];
+    /** Recorded in the manifest. Omit for a fully reproducible archive. */
+    now?: Date;
+    actionVersion?: string;
+}
+export interface DiagnosticsZipResult {
+    status: 'written' | 'unchanged' | 'skipped' | 'failed';
+    reason: DiagnosticsZipReason;
+    /** Absolute path of the archive when one exists after this call. */
+    path?: string;
+    bytes?: number;
+    /** Names of the files inside the archive. */
+    entries?: string[];
+    /** Names dropped to stay under the cap. */
+    omitted?: string[];
+    /** Actionable, already-redacted message. */
+    message: string;
+}
+/** Defence in depth on top of `redactString`: seeds and common token shapes. */
+export declare function redactBundleText(value: string): string;
+/** Lines longer than this are cut before the (backtracking) `redactString` pass. */
+export declare const DIAGNOSTICS_ZIP_MAX_LINE_CHARS = 1024;
+/** Parse the `diagnostics_zip_max_bytes` input. Empty means the default. */
+export declare function parseDiagnosticsZipMaxBytes(raw: string | undefined): {
+    ok: true;
+    value: number;
+} | {
+    ok: false;
+    message: string;
+};
+export declare function crc32(data: Uint8Array): number;
+export interface ZipEntry {
+    name: string;
+    data: Buffer;
+}
+/** Build a zip archive in memory. Entries are written sorted by name. */
+export declare function buildZip(entries: ZipEntry[]): Buffer;
+/**
+ * Assemble the bundle in memory. Throws {@link DiagnosticsZipError} with
+ * reason `too_large` when even the mandatory files cannot fit under `maxBytes`.
+ */
+export declare function buildDiagnosticsZip(options: DiagnosticsZipOptions): {
+    zip: Buffer;
+    entries: string[];
+    omitted: string[];
+};
+/** Resolve and validate the destination. Throws `invalid_path` with an actionable message. */
+export declare function resolveDiagnosticsZipPath(outputPath: string, workspaceRoot?: string): string;
+/**
+ * Write the diagnostics bundle. Never throws: failures come back as
+ * `status: 'failed'` with a stable `reason` and an actionable message, so the
+ * caller can warn without affecting the validation verdict.
+ *
+ * The archive is written to a temporary file and renamed into place, so an
+ * interrupted run never leaves a truncated zip. When the existing file is
+ * already byte-identical the call is a no-op (`unchanged`).
+ */
+export declare function writeDiagnosticsZip(options: DiagnosticsZipOptions): DiagnosticsZipResult;
 /**
  * Render captured plugin stderr (Issue #954) as a Markdown diagnostics
  * section. Captures arrive already capped and redacted by

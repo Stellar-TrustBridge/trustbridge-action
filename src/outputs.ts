@@ -660,11 +660,9 @@ export function toActionOutputs(
     // truncation result (batch_summary_json can be far larger than
     // assets_trustline_status); single-address mode reports whether
     // assets_trustline_status itself was truncated.
-    outputs_truncated: String(assetsTrustlineStatusTruncation.truncated),
     // Issue #965 — overwritten by index.ts when diagnostics_zip_path is set.
     diagnostics_zip_path: '',
     diagnostics_zip_status: 'disabled',
-
     outputs_truncated: toBooleanOutput(assetsTrustlineStatusTruncation.truncated, 'outputs_truncated'),
   };
 }
