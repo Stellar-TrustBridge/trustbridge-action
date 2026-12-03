@@ -1637,7 +1637,7 @@ describe('Issue #729: unauthorized_trustline_policy warn vs fail', () => {
       expect(md).not.toContain('🚫');
       expect(md).not.toContain('TRUSTLINE_UNAUTHORIZED');
       // The trustline bullet still reads as a pass — warn never blocks.
-      expect(md).toContain('- ✅ **USDC trustline**');
+      expect(md).toContain('| ✅ | **USDC trustline** |');
     });
   });
 
@@ -1857,7 +1857,7 @@ describe('Issue #729: unauthorized_trustline_policy warn vs fail', () => {
       expect(md).not.toContain('🚫');
       expect(md).not.toContain('TRUSTLINE_UNAUTHORIZED');
       // The trustline bullet still reads as a pass — warn never blocks.
-      expect(md).toContain('- ✅ **USDC trustline**');
+      expect(md).toContain('| ✅ | **USDC trustline** |');
     });
   });
 

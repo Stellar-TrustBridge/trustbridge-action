@@ -72,7 +72,7 @@ function buildMockOctokit(options: {
 
   const pages = Array.from({ length: listPagesCount }, (_, i) => {
     if (i === listPagesCount - 1 && existingCommentId) {
-      return [{ id: existingCommentId, body: STICKY_COMMENT_MARKER + ' old content', html_url: `https://github.com/org/repo/issues/${DISPATCH_ISSUE_NUMBER}#issuecomment-${existingCommentId}` }];
+      return [{ id: existingCommentId, body: STICKY_COMMENT_MARKER + '\nold content', html_url: `https://github.com/org/repo/issues/${DISPATCH_ISSUE_NUMBER}#issuecomment-${existingCommentId}` }];
     }
     return [];
   });
@@ -359,7 +359,7 @@ describe('findStickyComment — pagination at scale (Wave #29)', () => {
     const LEGACY_ID = 77777;
     const octokit = {
       paginate: jest.fn().mockResolvedValue([
-        { id: LEGACY_ID, body: STICKY_COMMENT_MARKER_LEGACY + ' old body', html_url: '#' },
+        { id: LEGACY_ID, body: STICKY_COMMENT_MARKER_LEGACY + '\nold body', html_url: '#' },
       ]),
       rest: { issues: { listComments: jest.fn() } },
     } as unknown as ReturnType<typeof github.getOctokit>;

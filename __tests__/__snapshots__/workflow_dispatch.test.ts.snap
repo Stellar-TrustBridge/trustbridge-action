@@ -1,4 +1,4 @@
-// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+// Jest Snapshot v1, https://goo.gl/fbAQLP
 
 exports[`formatCommentBody snapshot — workflow_dispatch context (Wave #29) funded account comment matches snapshot 1`] = `
 "<!-- trustbridge-action:sticky-comment:schema-v1.1.0 -->
@@ -12,9 +12,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ✅ **Account funded** — Account \`GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF\` is active on the Stellar network.
-- ✅ **USDC trustline** — Trustline for **USDC** (\`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN\`) is configured.
-- ✅ **XLM reserve** — Balance **\`10.0000000\` XLM** meets the minimum of **1.5 XLM**.
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account \`GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF\` is active on<br>the Stellar network. |
+| ✅ | **USDC trustline** | Trustline for **USDC**<br>(\`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN\`) is configured. |
+| ✅ | **XLM reserve** | Balance **\`10.0000000\` XLM** meets the minimum of **1.5 XLM**. |
 
 ### Onboarding checklist
 
@@ -88,9 +90,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ❌ **Account funded** — Account \`GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF\` was **not found** on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded)
-- ❌ **USDC trustline** — Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Cannot verify XLM balance. Fund the account with at least **1.5 XLM**. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ❌ | **Account funded** | Account \`GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF\` was **not<br>found** on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded) |
+| ❌ | **USDC trustline** | Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Cannot verify XLM balance. Fund the account with at least **1.5 XLM**. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Onboarding checklist
 

@@ -231,7 +231,8 @@ describe('e2e parser harness — 404 unfunded path', () => {
       sep0007OriginDomain: '',
     });
     
-    expect(body).toContain('not found');
+    // Table cells wrap long reasons with <br> (#973); compare the plain text.
+    expect(body.replace(/<br>/g, ' ')).toContain('not found');
     expect(body).toContain('USDC');
     // Note: the comment legitimately embeds the address in Stellar Lab links —
     // redaction applies to the summary text, not to href URLs. The comment.test.ts

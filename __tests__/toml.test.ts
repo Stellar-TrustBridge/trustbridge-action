@@ -303,7 +303,7 @@ describe('Cache isolation', () => {
 
   it('prevents cross-domain cache collisions', () => {
     const domains = ['example.com', 'other.com', 'test.org', 'stellar.org'];
-    const keys = domains.map(buildTomlCacheKey);
+    const keys = domains.map((domain) => buildTomlCacheKey(domain));
     const uniqueKeys = new Set(keys);
     expect(uniqueKeys.size).toBe(keys.length); // All unique
   });

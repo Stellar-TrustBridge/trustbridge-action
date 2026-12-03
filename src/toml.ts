@@ -112,7 +112,7 @@ function hostOf(url: string): string {
  */
 export function buildTomlCacheKey(target: string, finalHost?: string): string {
   const requestUrl = normalizeTomlRequestUrl(target);
-  const resolvedHost = (finalHost ?? '').trim().toLowerCase() || hostOf(requestUrl);
+  const resolvedHost = (typeof finalHost === 'string' ? finalHost : '').trim().toLowerCase() || hostOf(requestUrl);
   return `toml:${requestUrl}|final:${resolvedHost}`;
 }
 

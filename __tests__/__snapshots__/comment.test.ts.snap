@@ -1,4 +1,4 @@
-// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+// Jest Snapshot v1, https://goo.gl/fbAQLP
 
 exports[`formatCommentBody golden snapshots matches golden snapshot for missing trustline failure path 1`] = `
 "<!-- trustbridge-action:sticky-comment:schema-v1.1.0 -->
@@ -12,9 +12,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ✅ **Account funded** — Account exists on Horizon.
-- ❌ **USDC trustline** — Account does not hold a trustline for USDC. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ✅ **XLM reserve** — Balance 5.0 XLM >= minimum 1.5 XLM.
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account exists on Horizon. |
+| ❌ | **USDC trustline** | Account does not hold a trustline for USDC. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ✅ | **XLM reserve** | Balance 5.0 XLM >= minimum 1.5 XLM. |
 
 ### Onboarding checklist
 
@@ -92,9 +94,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ✅ **Account funded** — Account exists on Horizon.
-- ✅ **USDC trustline** — Trustline exists with balance 50.0.
-- ✅ **XLM reserve** — Balance 10.5 XLM >= minimum 1.5 XLM.
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account exists on Horizon. |
+| ✅ | **USDC trustline** | Trustline exists with balance 50.0. |
+| ✅ | **XLM reserve** | Balance 10.5 XLM >= minimum 1.5 XLM. |
 
 ### Onboarding checklist
 
@@ -168,9 +172,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ❌ **Account funded** — Account was not found on Horizon (404). [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded)
-- ❌ **USDC trustline** — Cannot check trustline without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Cannot check XLM reserve without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ❌ | **Account funded** | Account was not found on Horizon (404). [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded) |
+| ❌ | **USDC trustline** | Cannot check trustline without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Cannot check XLM reserve without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Onboarding checklist
 

@@ -12,9 +12,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ✅ **Account funded** — Account is active on the Stellar network.
-- ❌ **USDC trustline** — Account has trustlines, but not for USDC issued by the configured issuer. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Balance 0.8 XLM is below the required 1.5 XLM. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account is active on the Stellar network. |
+| ❌ | **USDC trustline** | Account has trustlines, but not for USDC issued by the configured issuer. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Balance 0.8 XLM is below the required 1.5 XLM. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Onboarding checklist
 
@@ -99,9 +101,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ✅ **Account funded** — Account is active on the Stellar network.
-- ✅ **USDC trustline** — Trustline for USDC is configured.
-- ✅ **XLM reserve** — Balance 10.5 XLM meets the minimum of 1.5 XLM.
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account is active on the Stellar network. |
+| ✅ | **USDC trustline** | Trustline for USDC is configured. |
+| ✅ | **XLM reserve** | Balance 10.5 XLM meets the minimum of 1.5 XLM. |
 
 ### Onboarding checklist
 
@@ -175,9 +179,11 @@ Asset: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Results
 
-- ❌ **Account funded** — Account was not found on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded)
-- ❌ **USDC trustline** — Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Cannot verify XLM balance without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ❌ | **Account funded** | Account was not found on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded) |
+| ❌ | **USDC trustline** | Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Cannot verify XLM balance without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Onboarding checklist
 
@@ -255,9 +261,11 @@ Activo: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34
 
 ### Resultados
 
-- ✅ **Account funded** — Account is active on the Stellar network.
-- ❌ **USDC trustline** — Account has trustlines, but not for USDC issued by the configured issuer. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Balance 0.8 XLM is below the required 1.5 XLM. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account is active on the Stellar network. |
+| ❌ | **USDC trustline** | Account has trustlines, but not for USDC issued by the configured issuer. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Balance 0.8 XLM is below the required 1.5 XLM. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Lista de incorporación
 
@@ -342,9 +350,11 @@ Activo: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34
 
 ### Resultados
 
-- ✅ **Account funded** — Account is active on the Stellar network.
-- ✅ **USDC trustline** — Trustline for USDC is configured.
-- ✅ **XLM reserve** — Balance 10.5 XLM meets the minimum of 1.5 XLM.
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account is active on the Stellar network. |
+| ✅ | **USDC trustline** | Trustline for USDC is configured. |
+| ✅ | **XLM reserve** | Balance 10.5 XLM meets the minimum of 1.5 XLM. |
 
 ### Lista de incorporación
 
@@ -418,9 +428,11 @@ Activo: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34
 
 ### Resultados
 
-- ❌ **Account funded** — Account was not found on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded)
-- ❌ **USDC trustline** — Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Cannot verify XLM balance without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ❌ | **Account funded** | Account was not found on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded) |
+| ❌ | **USDC trustline** | Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Cannot verify XLM balance without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Lista de incorporación
 
@@ -498,9 +510,11 @@ Ativo: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Resultados
 
-- ✅ **Account funded** — Account is active on the Stellar network.
-- ❌ **USDC trustline** — Account has trustlines, but not for USDC issued by the configured issuer. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Balance 0.8 XLM is below the required 1.5 XLM. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account is active on the Stellar network. |
+| ❌ | **USDC trustline** | Account has trustlines, but not for USDC issued by the configured issuer. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Balance 0.8 XLM is below the required 1.5 XLM. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Lista de integração
 
@@ -585,9 +599,11 @@ Ativo: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Resultados
 
-- ✅ **Account funded** — Account is active on the Stellar network.
-- ✅ **USDC trustline** — Trustline for USDC is configured.
-- ✅ **XLM reserve** — Balance 10.5 XLM meets the minimum of 1.5 XLM.
+| Status | Check | Reason |
+| --- | --- | --- |
+| ✅ | **Account funded** | Account is active on the Stellar network. |
+| ✅ | **USDC trustline** | Trustline for USDC is configured. |
+| ✅ | **XLM reserve** | Balance 10.5 XLM meets the minimum of 1.5 XLM. |
 
 ### Lista de integração
 
@@ -661,9 +677,11 @@ Ativo: **USDC** · Issuer: \`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K
 
 ### Resultados
 
-- ❌ **Account funded** — Account was not found on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded)
-- ❌ **USDC trustline** — Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing)
-- ❌ **XLM reserve** — Cannot verify XLM balance without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low)
+| Status | Check | Reason |
+| --- | --- | --- |
+| ❌ | **Account funded** | Account was not found on Horizon — it may not be funded or activated yet. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#account-not-funded) |
+| ❌ | **USDC trustline** | Cannot verify trustline until the account exists. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#trustline-missing) |
+| ❌ | **XLM reserve** | Cannot verify XLM balance without an active account. [→ FAQ](https://github.com/Stellar-TrustBridge/trustbridge-action/blob/main/docs/FAQ.md#xlm-reserve-too-low) |
 
 ### Lista de integração
 
