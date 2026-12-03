@@ -599,6 +599,15 @@ function formatJobSummaryMarkdownRaw(
   }
 
   // Drop the verbose artifact first, then retain only the compact overview.
+  // Dropping the artifact is itself a truncation: flag it and say where the
+  // full data is, so readers never mistake the compact view for the whole.
+  const fullBytes = Buffer.byteLength(full, 'utf8');
   const compact = [...overview, ...failureCodes].join('\n') + '\n';
-  return guardJobSummaryMarkdown(compact, { maxBytes });
+  const notice = `\n${JOB_SUMMARY_TRUNCATED_MARKER}\n> ⚠️ Metrics JSON artifact omitted (${fullBytes} bytes exceeds the ${maxBytes}-byte limit). See the workflow logs for full details.\n`;
+  const withNotice = compact + notice;
+  if (Buffer.byteLength(withNotice, 'utf8') <= maxBytes) {
+    return { markdown: withNotice, truncated: true, originalBytes: fullBytes };
+  }
+  const guarded = guardJobSummaryMarkdown(compact, { maxBytes });
+  return { ...guarded, truncated: true, originalBytes: fullBytes };
 }

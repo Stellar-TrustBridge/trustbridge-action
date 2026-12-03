@@ -376,7 +376,8 @@ describe('validateWebhookPayload marker fields (Issue #894)', () => {
   });
 
   it('exposes the documented, closed sets of optional fields and reason codes', () => {
-    expect(WEBHOOK_PAYLOAD_OPTIONAL_FIELDS).toEqual(['assets', 'truncated', 'dropped_fields']);
+    // snooze_expired: optional additive field (#799), documented in docs/SCHEMA.md.
+    expect(WEBHOOK_PAYLOAD_OPTIONAL_FIELDS).toEqual(['assets', 'snooze_expired', 'truncated', 'dropped_fields']);
     expect(WEBHOOK_TRUNCATABLE_FIELDS).toEqual(['assets', 'result.checks']);
     expect(WEBHOOK_PAYLOAD_TRUNCATED).toBe('WEBHOOK_PAYLOAD_TRUNCATED');
     expect(WEBHOOK_SIZE_LIMIT_EXCEEDED).toBe('WEBHOOK_SIZE_LIMIT_EXCEEDED');

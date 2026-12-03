@@ -188,8 +188,11 @@ describe('bundle size budget', () => {
     expect(bundleSize).toBeLessThanOrEqual(MAX_BUNDLE_SIZE_BYTES);
   });
 
-  it('bundle size is reasonable for a GitHub Action (< 5 MB sanity check)', () => {
-    const SANITY_LIMIT = 5_000_000; // 5 MB — far beyond what any action should need
+  it('bundle size is reasonable for a GitHub Action (gross-bloat sanity check)', () => {
+    // A loose backstop "far beyond" the real budget (enforced above). It was a
+    // fixed 5,000,000 bytes, which became stricter than the budget once that
+    // was raised to 5 MiB on 2026-10-25; derive it from the budget instead.
+    const SANITY_LIMIT = MAX_BUNDLE_SIZE_BYTES * 2;
     expect(bundleSize).toBeLessThan(SANITY_LIMIT);
   });
 

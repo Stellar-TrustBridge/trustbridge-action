@@ -2,7 +2,7 @@
  * Deterministic ordering guarantee for batch results, summaries and matrix
  * outputs — Issue #964.
  */
-import {
+import { BATCH_MAX_ADDRESSES_CEILING,
   BatchInputError,
   BatchOrderingError,
   buildBatchSummary,
@@ -139,9 +139,12 @@ describe('parseBatchAddresses stable error codes', () => {
 
   it('rejects an oversized batch with BATCH_INPUT_TOO_LARGE and accepts exactly the maximum', () => {
     const make = (n: number) => Array.from({ length: n }, (_, i) => `ADDR${i}`);
-    expect(parseBatchAddresses(make(MAX_BATCH_ADDRESSES).join('\n'))).toHaveLength(MAX_BATCH_ADDRESSES);
+    // Lift the configurable batch_max_addresses (default 500, #911) to the
+    // ceiling so this exercises the hard MAX_BATCH_ADDRESSES cap itself.
+    const opts = { maxAddresses: BATCH_MAX_ADDRESSES_CEILING };
+    expect(parseBatchAddresses(make(MAX_BATCH_ADDRESSES).join('\n'), opts)).toHaveLength(MAX_BATCH_ADDRESSES);
     try {
-      parseBatchAddresses(make(MAX_BATCH_ADDRESSES + 1).join('\n'));
+      parseBatchAddresses(make(MAX_BATCH_ADDRESSES + 1).join('\n'), opts);
       throw new Error('expected failure');
     } catch (err) {
       expect((err as BatchInputError).code).toBe('BATCH_INPUT_TOO_LARGE');

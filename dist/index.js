@@ -62527,6 +62527,7 @@ exports.displayHorizonUrl = displayHorizonUrl;
 exports.isRetryableStatus = isRetryableStatus;
 exports.parseRetryAfterMs = parseRetryAfterMs;
 exports.jitteredRetryDelayMs = jitteredRetryDelayMs;
+exports.retryAfterDelayMs = retryAfterDelayMs;
 exports.fetchAccount = fetchAccount;
 exports.fetchHomeDomainIssuerAccount = fetchHomeDomainIssuerAccount;
 exports.waitForFundedAccount = waitForFundedAccount;
@@ -62813,6 +62814,20 @@ function jitteredRetryDelayMs(delayMs, ceilingMs) {
         return 0;
     return Math.min(Math.max(0, Math.round((0, resilience_1.addJitter)(Math.min(delayMs, ceilingMs), exports.RETRY_AFTER_JITTER_PERCENT))), ceilingMs);
 }
+/**
+ * Delay for a server-provided Retry-After. Never sleeps less than the server
+ * asked for (retrying early just earns another 429): jitter is upward-only and
+ * the result is capped at `ceilingMs` (retry_max_delay_ms).
+ */
+function retryAfterDelayMs(requestedMs, ceilingMs) {
+    if (!Number.isFinite(requestedMs) || requestedMs < 0)
+        return 0;
+    if (!Number.isFinite(ceilingMs) || ceilingMs < 0)
+        return 0;
+    const base = Math.min(requestedMs, ceilingMs);
+    const upward = base * (exports.RETRY_AFTER_JITTER_PERCENT / 100) * Math.random();
+    return Math.min(ceilingMs, Math.round(base + upward));
+}
 async function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -63038,7 +63053,7 @@ async function fetchAccountOnce(fetch, targetHorizonUrl, stellarAddress, timeout
                     let retryAfter;
                     let retryAfterCapped = false;
                     if (retryAfterHeader !== null) {
-                        retryAfter = jitteredRetryDelayMs(retryAfterHeader, retryMaxDelayMs);
+                        retryAfter = retryAfterDelayMs(retryAfterHeader, retryMaxDelayMs);
                         retryAfterCapped = retryAfterHeader > retryMaxDelayMs;
                         if (retryAfterHeader > retryMaxDelayMs) {
                             // Issue #705: surface the cap. Only the parsed millisecond
@@ -63548,6 +63563,9 @@ async function waitForFundedAccount(horizonUrl, stellarAddress, options = {}, fe
                 timeoutMs: options.requestTimeoutMs,
                 maxRetries: options.maxRetries,
                 signal,
+                // Polling exists to observe funding as soon as it lands: never serve
+                // a cached "not found" from the negative cache (#937) here.
+                negativeCacheTtlMs: 0,
             });
         }
         catch (error) {
@@ -76006,6 +76024,7 @@ function formatJobSummaryMarkdownRaw(report, options = {}) {
         `| Total runs | ${report.totalRuns} |`,
         `| Total errors | ${report.totalErrors} |`,
         `| Average latency | ${report.latencyMs === null ? '_none recorded_' : `${report.latencyMs.toFixed(1)} ms`} |`,
+        ...(report.jobOutcome ? [`| Job outcome | ${report.jobOutcome} |`] : []),
     ];
     const failureCodes = report.failureCodes.length > 0
         ? [`| Failure codes | ${report.failureCodes.map((code) => `HTTP ${code}`).join(', ')} |`]
@@ -76026,8 +76045,17 @@ function formatJobSummaryMarkdownRaw(report, options = {}) {
         return { markdown: full, truncated: false, originalBytes: Buffer.byteLength(full, 'utf8') };
     }
     // Drop the verbose artifact first, then retain only the compact overview.
+    // Dropping the artifact is itself a truncation: flag it and say where the
+    // full data is, so readers never mistake the compact view for the whole.
+    const fullBytes = Buffer.byteLength(full, 'utf8');
     const compact = [...overview, ...failureCodes].join('\n') + '\n';
-    return guardJobSummaryMarkdown(compact, { maxBytes });
+    const notice = `\n${exports.JOB_SUMMARY_TRUNCATED_MARKER}\n> ⚠️ Metrics JSON artifact omitted (${fullBytes} bytes exceeds the ${maxBytes}-byte limit). See the workflow logs for full details.\n`;
+    const withNotice = compact + notice;
+    if (Buffer.byteLength(withNotice, 'utf8') <= maxBytes) {
+        return { markdown: withNotice, truncated: true, originalBytes: fullBytes };
+    }
+    const guarded = guardJobSummaryMarkdown(compact, { maxBytes });
+    return { ...guarded, truncated: true, originalBytes: fullBytes };
 }
 
 
@@ -76512,7 +76540,7 @@ function hostOf(url) {
  */
 function buildTomlCacheKey(target, finalHost) {
     const requestUrl = normalizeTomlRequestUrl(target);
-    const resolvedHost = (finalHost ?? '').trim().toLowerCase() || hostOf(requestUrl);
+    const resolvedHost = (typeof finalHost === 'string' ? finalHost : '').trim().toLowerCase() || hostOf(requestUrl);
     return `toml:${requestUrl}|final:${resolvedHost}`;
 }
 /**

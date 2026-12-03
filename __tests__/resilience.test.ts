@@ -1178,6 +1178,8 @@ describe('Retry-After cap and total wait budget (Issue #705)', () => {
   });
 
   it('missing Retry-After falls back to exponential backoff, still capped', async () => {
+    // Exponential backoff is jittered ±10%; Math.random() = 0.5 means zero jitter.
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
     const sleeps = captureSleeps();
     const fetchFn = jest.fn(async () => response(429)) as unknown as FetchAccountOptions['fetchFn'];
 

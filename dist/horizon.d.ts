@@ -208,6 +208,12 @@ export declare function isRetryableStatus(status: number): boolean;
 export declare function parseRetryAfterMs(response: import('node-fetch').Response): number | null;
 /** Apply bounded jitter so concurrent Wave jobs do not retry in lockstep. */
 export declare function jitteredRetryDelayMs(delayMs: number, ceilingMs: number): number;
+/**
+ * Delay for a server-provided Retry-After. Never sleeps less than the server
+ * asked for (retrying early just earns another 429): jitter is upward-only and
+ * the result is capped at `ceilingMs` (retry_max_delay_ms).
+ */
+export declare function retryAfterDelayMs(requestedMs: number, ceilingMs: number): number;
 export declare function fetchAccount(horizonUrl: string, stellarAddress: string, options?: FetchAccountOptions): Promise<HorizonAccount>;
 /**
  * Fetch the asset issuer account for the SEP-0001 home domain check (Issue

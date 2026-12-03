@@ -27,6 +27,12 @@ describe('CircuitBreaker.getOpenMetrics', () => {
       openDurationMs: 4_000,
       lastErrorClass: 'HorizonBodyError',
       consecutiveFailures: 2,
+      halfOpenProbeStats: {
+        budgetExhaustedCount: 0,
+        completed: 0,
+        inFlight: 0,
+        maxProbes: 1,
+      },
     });
   });
 
@@ -37,6 +43,12 @@ describe('CircuitBreaker.getOpenMetrics', () => {
       openDurationMs: 0,
       lastErrorClass: null,
       consecutiveFailures: 0,
+      halfOpenProbeStats: {
+        budgetExhaustedCount: 0,
+        completed: 0,
+        inFlight: 0,
+        maxProbes: 1,
+      },
     });
   });
 

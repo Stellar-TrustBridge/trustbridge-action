@@ -185,6 +185,8 @@ export interface JobSummaryReportLike {
     totalRuns: number;
     totalErrors: number;
     jsonArtifact: string;
+    /** Job-level outcome (Issue #899), rendered as its own row when present. */
+    jobOutcome?: string;
 }
 /**
  * Render the metrics report in priority order before applying the byte guard.
