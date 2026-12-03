@@ -112,19 +112,22 @@ describe('recordJobOutcome (#899)', () => {
   });
 
   it('renders a Job outcome row in the Job Summary table', async () => {
-    const addTable = jest.fn().mockReturnThis();
+    const addRaw = jest.fn().mockReturnThis();
     (mockCore.summary as unknown as Record<string, jest.Mock>) = {
-      addHeading: jest.fn().mockReturnThis(),
-      addTable,
-      addDetails: jest.fn().mockReturnThis(),
+      addRaw,
       write: jest.fn().mockResolvedValue(undefined),
     };
-    const m = new MetricsCollector();
-    m.recordJobOutcome('skipped');
-    await writeJobSummary(m.buildJobSummary());
-    const flat = (addTable.mock.calls[0][0] as unknown[][]).flat().map(String);
-    expect(flat).toContain('Job outcome');
-    expect(flat).toContain('skipped');
+    const saved = process.env.GITHUB_STEP_SUMMARY;
+    process.env.GITHUB_STEP_SUMMARY = '/tmp/step-summary.md';
+    try {
+      const m = new MetricsCollector();
+      m.recordJobOutcome('skipped');
+      await writeJobSummary(m.buildJobSummary());
+      expect(String(addRaw.mock.calls[0][0])).toContain('| Job outcome | skipped |');
+    } finally {
+      if (saved === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+      else process.env.GITHUB_STEP_SUMMARY = saved;
+    }
   });
 });
 

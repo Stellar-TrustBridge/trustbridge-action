@@ -455,6 +455,19 @@ export function jitteredRetryDelayMs(delayMs: number, ceilingMs: number): number
   );
 }
 
+/**
+ * Delay for a server-provided Retry-After. Never sleeps less than the server
+ * asked for (retrying early just earns another 429): jitter is upward-only and
+ * the result is capped at `ceilingMs` (retry_max_delay_ms).
+ */
+export function retryAfterDelayMs(requestedMs: number, ceilingMs: number): number {
+  if (!Number.isFinite(requestedMs) || requestedMs < 0) return 0;
+  if (!Number.isFinite(ceilingMs) || ceilingMs < 0) return 0;
+  const base = Math.min(requestedMs, ceilingMs);
+  const upward = base * (RETRY_AFTER_JITTER_PERCENT / 100) * Math.random();
+  return Math.min(ceilingMs, Math.round(base + upward));
+}
+
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -749,7 +762,7 @@ async function fetchAccountOnce(
           let retryAfter: number;
           let retryAfterCapped = false;
           if (retryAfterHeader !== null) {
-            retryAfter = jitteredRetryDelayMs(retryAfterHeader, retryMaxDelayMs);
+            retryAfter = retryAfterDelayMs(retryAfterHeader, retryMaxDelayMs);
             retryAfterCapped = retryAfterHeader > retryMaxDelayMs;
             if (retryAfterHeader > retryMaxDelayMs) {
               // Issue #705: surface the cap. Only the parsed millisecond
@@ -1391,6 +1404,9 @@ export async function waitForFundedAccount(
         timeoutMs: options.requestTimeoutMs,
         maxRetries: options.maxRetries,
         signal,
+        // Polling exists to observe funding as soon as it lands: never serve
+        // a cached "not found" from the negative cache (#937) here.
+        negativeCacheTtlMs: 0,
       });
     } catch (error) {
       if (!(error instanceof HorizonError) || error.statusCode !== 404) {

@@ -540,6 +540,8 @@ export interface JobSummaryReportLike {
   totalRuns: number;
   totalErrors: number;
   jsonArtifact: string;
+  /** Job-level outcome (Issue #899), rendered as its own row when present. */
+  jobOutcome?: string;
 }
 
 /**
@@ -574,6 +576,7 @@ function formatJobSummaryMarkdownRaw(
     `| Total runs | ${report.totalRuns} |`,
     `| Total errors | ${report.totalErrors} |`,
     `| Average latency | ${report.latencyMs === null ? '_none recorded_' : `${report.latencyMs.toFixed(1)} ms`} |`,
+    ...(report.jobOutcome ? [`| Job outcome | ${report.jobOutcome} |`] : []),
   ];
   const failureCodes = report.failureCodes.length > 0
     ? [`| Failure codes | ${report.failureCodes.map((code) => `HTTP ${code}`).join(', ')} |`]

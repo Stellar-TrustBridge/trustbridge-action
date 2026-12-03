@@ -3,13 +3,19 @@ import { HorizonError, HorizonRateLimitError, isCreditBalance,
   parseRetryAfterMs,
   fetchNetworkPassphrase, FetchLike,
   parseHorizonBalance, normalizeHorizonUrl, getAssetBalance } from '../src/horizon';
-import { fetchAccount, HorizonAccount, waitForFundedAccount, getNativeBalance, hasTrustline, fetchClaimableBalanceCount } from '../src/horizon';
+import { fetchAccount, HorizonAccount, retryAfterDelayMs, waitForFundedAccount, getNativeBalance, hasTrustline, fetchClaimableBalanceCount } from '../src/horizon';
 import { applyWalletLabels, applyReadyLabels } from '../src/horizon';
 import { HorizonCircuitOpenError, isCircuitOpenError } from '../src/horizon';
 import { CircuitBreaker, CircuitOpenError } from '../src/resilience';
 import * as loggerModule from '../src/logger';
-import { SimpleCache } from '../src/cache';
+import { SimpleCache, defaultCache } from '../src/cache';
 import type { Request, RequestInit, Response } from 'node-fetch';
+
+// fetchAccount falls back to the shared defaultCache; reset it so cached
+// (including negative #937) entries never leak between tests.
+beforeEach(async () => {
+  await defaultCache.clear();
+});
 
 const TEST_ADDRESS = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const TEST_ADDRESS_2 = `G${'B'.repeat(52)}WHF`;
@@ -893,7 +899,7 @@ describe('Horizon debug log redaction', () => {
   });
 
   describe('never caches a 404 as a successful/funded result', () => {
-    it('does not populate the cache on a 404 and refetches on the next call', async () => {
+    it('does not cache a 404 and refetches when negative caching is off (polling path)', async () => {
       const cache = new SimpleCache();
       const account = makeAccount(TEST_ADDRESS);
       const notFoundBody = { type: 'not_found', title: 'Not Found', status: 404, detail: 'Account not found' };
@@ -905,25 +911,33 @@ describe('Horizon debug log redaction', () => {
         }
         return makeMockResponse(200, account);
       });
+      const options = { maxRetries: 0, cacheTtlMs: 60_000, negativeCacheTtlMs: 0, cache, fetchFn: mock };
 
-      await expect(fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
-        maxRetries: 0,
-        cacheTtlMs: 60_000,
-        cache,
-        fetchFn: mock,
-      })).rejects.toMatchObject({ statusCode: 404 });
-
+      await expect(fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, options)).rejects.toMatchObject({
+        statusCode: 404,
+      });
       expect(cache.getStats().size).toBe(0);
 
-      const result = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
-        maxRetries: 0,
-        cacheTtlMs: 60_000,
-        cache,
-        fetchFn: mock,
-      });
-
+      const result = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, options);
       expect(result.account_id).toBe(TEST_ADDRESS);
       expect(callCount).toBe(2);
+      jest.restoreAllMocks();
+    });
+
+    it('serves a short-lived negative entry as 404, never as a funded result (#937)', async () => {
+      const cache = new SimpleCache();
+      const notFoundBody = { type: 'not_found', title: 'Not Found', status: 404, detail: 'Account not found' };
+      let callCount = 0;
+      const mock = makeMockFetch(async () => {
+        callCount += 1;
+        if (callCount === 1) return makeMockResponse(404, notFoundBody);
+        return makeMockResponse(200, makeAccount(TEST_ADDRESS));
+      });
+      const options = { maxRetries: 0, cacheTtlMs: 60_000, cache, fetchFn: mock };
+
+      await expect(fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, options)).rejects.toMatchObject({ statusCode: 404 });
+      await expect(fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, options)).rejects.toMatchObject({ statusCode: 404 });
+      expect(callCount).toBe(1);
       jest.restoreAllMocks();
     });
   });
@@ -1747,6 +1761,8 @@ describe('Horizon structured retry logging (Issue #697)', () => {
   });
 
   it('logs each scheduled retry at debug with attempt index and delay', async () => {
+      // Backoff jitter is ±10% (addJitter); Math.random() = 0.5 means zero jitter.
+      jest.spyOn(Math, 'random').mockReturnValue(0.5);
     const { calls, restore } = captureAllLevels();
     let callCount = 0;
     const mock = makeMockFetch(async () => {
@@ -1903,5 +1919,29 @@ describe('Horizon structured retry logging (Issue #697)', () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe('retryAfterDelayMs (never retries before Retry-After)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('never returns less than the requested delay when under the ceiling', () => {
+    for (const r of [0, 0.25, 0.5, 0.99]) {
+      jest.spyOn(Math, 'random').mockReturnValue(r);
+      expect(retryAfterDelayMs(1000, 5000)).toBeGreaterThanOrEqual(1000);
+      expect(retryAfterDelayMs(1000, 5000)).toBeLessThanOrEqual(1100);
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('is capped at the ceiling', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.99);
+    expect(retryAfterDelayMs(5000, 5000)).toBe(5000);
+    expect(retryAfterDelayMs(60_000, 5000)).toBe(5000);
+  });
+
+  it('treats invalid input as no wait', () => {
+    expect(retryAfterDelayMs(Number.NaN, 5000)).toBe(0);
+    expect(retryAfterDelayMs(-1, 5000)).toBe(0);
   });
 });

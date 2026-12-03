@@ -280,23 +280,26 @@ describe('MetricsCollector.buildJobSummary (Wave #27)', () => {
 // ---------------------------------------------------------------------------
 
 describe('writeJobSummary (Wave #27)', () => {
-  let summaryAddHeadingMock: jest.Mock;
-  let summaryAddTableMock: jest.Mock;
-  let summaryAddDetailsMock: jest.Mock;
+  // Since #1002 the summary is pre-rendered markdown (so it can be made
+  // emoji-free) and written with core.summary.addRaw, only inside Actions.
+  let summaryAddRawMock: jest.Mock;
   let summaryWriteMock: jest.Mock;
+  const savedStepSummary = process.env.GITHUB_STEP_SUMMARY;
 
   beforeEach(() => {
-    summaryAddHeadingMock = jest.fn().mockReturnThis();
-    summaryAddTableMock = jest.fn().mockReturnThis();
-    summaryAddDetailsMock = jest.fn().mockReturnThis();
+    process.env.GITHUB_STEP_SUMMARY = '/tmp/step-summary.md';
+    summaryAddRawMock = jest.fn().mockReturnThis();
     summaryWriteMock = jest.fn().mockResolvedValue(undefined);
 
     (mockCore.summary as unknown as Record<string, jest.Mock>) = {
-      addHeading: summaryAddHeadingMock,
-      addTable: summaryAddTableMock,
-      addDetails: summaryAddDetailsMock,
+      addRaw: summaryAddRawMock,
       write: summaryWriteMock,
     };
+  });
+
+  afterEach(() => {
+    if (savedStepSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = savedStepSummary;
   });
 
   function makeReport(overrides: Partial<JobSummaryReport> = {}): JobSummaryReport {
@@ -310,73 +313,70 @@ describe('writeJobSummary (Wave #27)', () => {
     };
   }
 
+  function rendered(): string {
+    expect(summaryAddRawMock).toHaveBeenCalledTimes(1);
+    return String(summaryAddRawMock.mock.calls[0][0]);
+  }
+
   it('calls core.summary.write', async () => {
     await writeJobSummary(makeReport());
     expect(summaryWriteMock).toHaveBeenCalled();
   });
 
-  it('adds a heading with TrustBridge Metrics', async () => {
+  it('is a no-op outside GitHub Actions (no GITHUB_STEP_SUMMARY)', async () => {
+    delete process.env.GITHUB_STEP_SUMMARY;
     await writeJobSummary(makeReport());
-    expect(summaryAddHeadingMock).toHaveBeenCalledWith(
-      expect.stringContaining('TrustBridge Metrics'),
-      2,
-    );
+    expect(summaryAddRawMock).not.toHaveBeenCalled();
+    expect(summaryWriteMock).not.toHaveBeenCalled();
   });
 
-  it('includes run label in heading when provided', async () => {
+  it('adds a heading with TrustBridge Metrics', async () => {
+    await writeJobSummary(makeReport());
+    expect(rendered()).toContain('## TrustBridge Metrics');
+  });
+
+  it('includes the run label when provided', async () => {
     await writeJobSummary(makeReport(), 'Wave #27');
-    expect(summaryAddHeadingMock).toHaveBeenCalledWith(
-      expect.stringContaining('Wave #27'),
-      2,
-    );
+    expect(rendered()).toContain('Run label: Wave #27');
   });
 
   it('includes a table with totals and latency', async () => {
     await writeJobSummary(makeReport({ totalRuns: 7, latencyMs: 99.9 }));
-    const tableArg = summaryAddTableMock.mock.calls[0][0] as unknown[][];
-    const flat = tableArg.flat().map(String);
-    expect(flat.join(' ')).toContain('7');
-    expect(flat.join(' ')).toContain('99.9');
+    const md = rendered();
+    expect(md).toContain('| Total runs | 7 |');
+    expect(md).toContain('99.9 ms');
   });
 
   it('renders failure codes in table row', async () => {
     await writeJobSummary(makeReport({ failureCodes: [429, 503] }));
-    const tableArg = summaryAddTableMock.mock.calls[0][0] as unknown[][];
-    const flat = tableArg.flat().map(String).join(' ');
-    expect(flat).toContain('429');
-    expect(flat).toContain('503');
+    expect(rendered()).toContain('| Failure codes | HTTP 429, HTTP 503 |');
   });
 
   it('shows _none_ when no failure codes', async () => {
     await writeJobSummary(makeReport({ failureCodes: [] }));
-    const tableArg = summaryAddTableMock.mock.calls[0][0] as unknown[][];
-    const flat = tableArg.flat().map(String).join(' ');
-    expect(flat).toContain('_none_');
+    expect(rendered()).toContain('| Failure codes | _none_ |');
   });
 
   it('shows _none recorded_ when latencyMs is null', async () => {
     await writeJobSummary(makeReport({ latencyMs: null }));
-    const tableArg = summaryAddTableMock.mock.calls[0][0] as unknown[][];
-    const flat = tableArg.flat().map(String).join(' ');
-    expect(flat).toContain('_none recorded_');
+    expect(rendered()).toContain('_none recorded_');
   });
 
-  it('includes JSON artifact in addDetails call', async () => {
+  it('includes the JSON artifact in a details block', async () => {
     const artifact = '{"totalMetrics":1,"counters":{},"metrics":[]}';
     await writeJobSummary(makeReport({ jsonArtifact: artifact }));
-    expect(summaryAddDetailsMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.stringContaining(artifact),
-    );
+    const md = rendered();
+    expect(md).toContain('<details>');
+    expect(md).toContain(artifact);
   });
 
   it('does not throw if core.summary.write rejects (observability-only)', async () => {
-    summaryWriteMock.mockRejectedValue(new Error('GITHUB_STEP_SUMMARY not set'));
+    summaryWriteMock.mockRejectedValue(new Error('write failed'));
     await expect(writeJobSummary(makeReport())).resolves.not.toThrow();
   });
 
-  it('does not throw if core.summary methods throw (outside Actions context)', async () => {
-    summaryAddHeadingMock.mockImplementation(() => { throw new Error('no summary'); });
+  it('does not throw if core.summary methods throw', async () => {
+    summaryAddRawMock.mockImplementation(() => { throw new Error('no summary'); });
     await expect(writeJobSummary(makeReport())).resolves.not.toThrow();
   });
 });
