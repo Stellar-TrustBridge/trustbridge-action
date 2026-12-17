@@ -111,6 +111,16 @@ against a `min_asset_balance` written with fewer decimals (e.g. `100` vs
 
 ---
 
+## Reserve formula (`computeBaseReserveRequirement`)
+
+The dynamic reserve engine in `src/validation.ts` uses the Stellar protocol formula:
+
+```
+requirement = max(0, 2 + subentries + numSponsoring - numSponsored) * baseReserve
+```
+
+`baseReserve` defaults to 0.5 XLM. Negative, fractional or non-finite counters are sanitized (floored, or treated as 0) so a corrupt Horizon response can never lower the requirement. `computeEffectiveReserveRequirement` returns the greater of the configured `min_xlm_reserve` and this requirement plus any buffer. Fixtures live in `__tests__/validation-reserve.test.ts`.
+
 ## `min_xlm_reserve` parsing rules
 
 The `min_xlm_reserve` input is validated by `parseMinXlmReserve` in
