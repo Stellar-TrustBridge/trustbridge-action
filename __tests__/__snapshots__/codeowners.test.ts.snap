@@ -1,0 +1,9 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`CODEOWNERS missing mode (#1039) snapshots message and annotation title for strict 1`] = `"CODEOWNERS file not found (CODEOWNERS_MISSING); searched: .github/CODEOWNERS, CODEOWNERS. Strict mode requires one: add a CODEOWNERS file, point codeowners_path at it, or use missing mode 'warn' to continue without CODEOWNERS maintainers."`;
+
+exports[`CODEOWNERS missing mode (#1039) snapshots message and annotation title for strict 2`] = `"TrustBridge: CODEOWNERS not found"`;
+
+exports[`CODEOWNERS missing mode (#1039) snapshots message and annotation title for warn 1`] = `"CODEOWNERS file not found (CODEOWNERS_MISSING); searched: .github/CODEOWNERS, CODEOWNERS. Continuing without CODEOWNERS-derived maintainers; maintainers_allowlist still applies. Add a CODEOWNERS file or set codeowners_path to silence this warning, or use missing mode 'strict' to fail instead."`;
+
+exports[`CODEOWNERS missing mode (#1039) snapshots message and annotation title for warn 2`] = `"TrustBridge: CODEOWNERS not found"`;

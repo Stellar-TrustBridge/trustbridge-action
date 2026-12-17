@@ -6,6 +6,8 @@ import {
   HorizonLatencyHistogram,
   LATENCY_BUCKETS_MS,
   hashAddressForMetrics,
+  classifyOctokitStatus,
+  OctokitMetrics,
 } from '../src/metrics';
 import * as core from '@actions/core';
 
@@ -490,5 +492,73 @@ describe('HorizonLatencyHistogram', () => {
     // Must not contain anything that looks like a Stellar address or URL
     expect(snap).not.toMatch(/G[A-Z2-7]{55}/);
     expect(snap).not.toMatch(/https?:\/\//);
+  });
+});
+
+describe('classifyOctokitStatus (#1037)', () => {
+  it.each([
+    [200, undefined, 'success'],
+    [299, undefined, 'success'],
+    [401, undefined, 'auth_error'],
+    [403, undefined, 'auth_error'],
+    [403, { 'x-ratelimit-remaining': '0' }, 'rate_limited'],
+    [404, undefined, 'not_found'],
+    [422, undefined, 'unknown'],
+    [429, undefined, 'rate_limited'],
+    [500, undefined, 'server_error'],
+    [0, undefined, 'network_error'],
+  ] as const)('classifies status %i', (status, headers, outcome) => {
+    expect(classifyOctokitStatus(status, headers)).toBe(outcome);
+  });
+});
+
+describe('OctokitMetrics buckets (#1037)', () => {
+  it('records response and thrown-error outcomes', async () => {
+    const metrics = new OctokitMetrics();
+    await metrics.track('success', async () => ({ status: 204 }));
+    for (const [status, headers] of [
+      [403, undefined],
+      [403, { 'x-ratelimit-remaining': '0' }],
+      [404, undefined],
+      [422, undefined],
+      [429, undefined],
+      [500, undefined],
+    ] as const) {
+      const error = Object.assign(new Error('request failed'), {
+        status,
+        response: headers ? { headers } : undefined,
+      });
+      await expect(metrics.track('failure', async () => { throw error; })).rejects.toThrow();
+    }
+
+    await expect(metrics.track('network', async () => { throw new Error('ECONNRESET'); })).rejects.toThrow();
+    const summary = metrics.getSummary();
+    expect(summary.totalCalls).toBe(8);
+    expect(summary.outcomeBreakdown).toMatchObject({
+      success: 1,
+      auth_error: 1,
+      rate_limited: 2,
+      not_found: 1,
+      unknown: 1,
+      server_error: 1,
+      network_error: 1,
+    });
+  });
+
+  it('keeps outcome buckets bounded and totals exact across many calls', async () => {
+    const metrics = new OctokitMetrics();
+    for (let i = 0; i < 50; i++) {
+      await metrics.track('success', async () => ({ status: 200 }));
+      await metrics.track('failure', async () => {
+        throw Object.assign(new Error('server error'), { status: 503 });
+      }).catch(() => undefined);
+    }
+
+    const summary = metrics.getSummary();
+    expect(summary.totalCalls).toBe(100);
+    expect(summary.successCount).toBe(50);
+    expect(summary.failureCount).toBe(50);
+    expect(summary.outcomeBreakdown.server_error).toBe(50);
+    expect(Object.keys(summary.outcomeBreakdown)).toHaveLength(7);
   });
 });

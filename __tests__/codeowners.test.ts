@@ -1,9 +1,17 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import {
   parseCodeowners,
   normalizeOwnerHandle,
   loadCodeowners,
+  loadCodeownersRules,
+  CODEOWNERS_STANDARD_PATHS,
+  CODEOWNERS_MISSING_MODES,
+  CODEOWNERS_MISSING_ANNOTATION_TITLE,
+  parseCodeownersMissingMode,
+  formatCodeownersMissingMessage,
+  CodeownersMissingError,
   isMaintainerActor,
   parseCodeownersRules,
   findCoveringRule,
@@ -546,5 +554,83 @@ describe('loadCodeowners branch safety', () => {
     });
 
     expect(owners.size).toBe(0);
+  });
+});
+
+describe('loadCodeownersRules lookup order (#1038)', () => {
+  const workspaces: string[] = [];
+  const makeWorkspace = (files: Record<string, string>) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codeowners-rules-'));
+    workspaces.push(root);
+    for (const [file, contents] of Object.entries(files)) {
+      const fullPath = path.join(root, file);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, contents, 'utf8');
+    }
+    return root;
+  };
+
+  afterEach(() => {
+    for (const root of workspaces.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('pins GitHub lookup order and loads a file from each standard location', async () => {
+    expect(CODEOWNERS_STANDARD_PATHS).toEqual(['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']);
+    for (const [index, file] of CODEOWNERS_STANDARD_PATHS.entries()) {
+      const root = makeWorkspace({ [file]: `* @owner${index}` });
+      await expect(loadCodeownersRules({ workspaceRoot: root, isForkPr: false }))
+        .resolves.toEqual([{ pattern: '*', owners: [`owner${index}`] }]);
+    }
+  });
+
+  it('uses the first matching file when multiple locations exist', async () => {
+    const root = makeWorkspace({
+      '.github/CODEOWNERS': '* @github-owner',
+      'CODEOWNERS': '* @root-owner',
+      'docs/CODEOWNERS': '* @docs-owner',
+    });
+    await expect(loadCodeownersRules({ workspaceRoot: root, isForkPr: false }))
+      .resolves.toEqual([{ pattern: '*', owners: ['github-owner'] }]);
+  });
+
+  it('skips an unreadable candidate and continues to the next location', async () => {
+    const root = makeWorkspace({ CODEOWNERS: '* @fallback-owner' });
+    fs.mkdirSync(path.join(root, '.github', 'CODEOWNERS'), { recursive: true });
+    await expect(loadCodeownersRules({ workspaceRoot: root, isForkPr: false }))
+      .resolves.toEqual([{ pattern: '*', owners: ['fallback-owner'] }]);
+  });
+
+  it('returns no rules for an empty file', async () => {
+    const root = makeWorkspace({ '.github/CODEOWNERS': '' });
+    await expect(loadCodeownersRules({ workspaceRoot: root, isForkPr: false })).resolves.toEqual([]);
+  });
+});
+
+describe('CODEOWNERS missing mode (#1039)', () => {
+  it.each(CODEOWNERS_MISSING_MODES)('accepts %s and case variants', (mode) => {
+    expect(parseCodeownersMissingMode(mode)).toBe(mode);
+    expect(parseCodeownersMissingMode(mode.toUpperCase())).toBe(mode);
+    expect(parseCodeownersMissingMode(`${mode[0]!.toUpperCase()}${mode.slice(1)}`)).toBe(mode);
+  });
+
+  it('defaults empty input to warn and rejects unknown values', () => {
+    expect(parseCodeownersMissingMode('')).toBe('warn');
+    expect(parseCodeownersMissingMode('  ')).toBe('warn');
+    expect(parseCodeownersMissingMode(undefined)).toBe('warn');
+    expect(() => parseCodeownersMissingMode('ignore')).toThrow(/Expected one of: warn, strict/);
+  });
+
+  it.each(CODEOWNERS_MISSING_MODES)('snapshots message and annotation title for %s', (mode) => {
+    expect(formatCodeownersMissingMessage(['.github/CODEOWNERS', 'CODEOWNERS'], mode)).toMatchSnapshot();
+    expect(CODEOWNERS_MISSING_ANNOTATION_TITLE).toMatchSnapshot();
+  });
+
+  it('exposes searched paths and a formatted strict-mode message on CodeownersMissingError', () => {
+    const error = new CodeownersMissingError(['.github/CODEOWNERS']);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe('CodeownersMissingError');
+    expect(error.searchedPaths).toEqual(['.github/CODEOWNERS']);
+    expect(error.reasonCode).toBe('CODEOWNERS_MISSING');
+    expect(error.message).toContain('Strict mode requires one');
   });
 });
