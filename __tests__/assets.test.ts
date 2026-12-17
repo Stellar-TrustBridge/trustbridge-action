@@ -163,6 +163,61 @@ describe('dedupeAssets', () => {
   });
 });
 
+describe('parseDecimalAmount / compareDecimalAmounts (7-decimal precision)', () => {
+  const { parseDecimalAmount, compareDecimalAmounts, MAX_DECIMAL_PLACES } = jest.requireActual(
+    '../src/assets',
+  ) as typeof import('../src/assets');
+
+  it('scales valid amounts to stroops', () => {
+    const table: Array<[string, bigint]> = [
+      ['0', 0n],
+      ['1', 10_000_000n],
+      ['007', 70_000_000n],
+      ['0.1', 1_000_000n],
+      ['1.5', 15_000_000n],
+      ['-1.5', -15_000_000n],
+      ['  2.0000001  ', 20_000_001n],
+      ['0.0000001', 1n],
+    ];
+    for (const [input, expected] of table) {
+      expect(parseDecimalAmount(input)).toBe(expected);
+    }
+  });
+
+  it('accepts exactly MAX_DECIMAL_PLACES fractional digits', () => {
+    expect(MAX_DECIMAL_PLACES).toBe(7);
+    expect(parseDecimalAmount('1.' + '1'.repeat(MAX_DECIMAL_PLACES))).toBe(11_111_111n);
+  });
+
+  it('rejects one digit too many', () => {
+    expect(() => parseDecimalAmount('1.' + '1'.repeat(MAX_DECIMAL_PLACES + 1))).toThrow(
+      /8 fractional digits; Stellar assets support at most 7/,
+    );
+  });
+
+  it.each(['', '   '])('rejects empty input %j', (input) => {
+    expect(() => parseDecimalAmount(input)).toThrow('amount must be a non-empty decimal string.');
+  });
+
+  it.each(['1e5', '1E-7', 'abc', '1.', '.5', '--1', '+1', '1,5', '1 000'])(
+    'rejects malformed or exponent input %j',
+    (input) => {
+      expect(() => parseDecimalAmount(input)).toThrow(/amount must be a decimal number/);
+    },
+  );
+
+  it('compares exactly, including across leading zeros and negatives', () => {
+    expect(compareDecimalAmounts('1', '1.0000000')).toBe(0);
+    expect(compareDecimalAmounts('01.5', '1.4999999')).toBe(1);
+    expect(compareDecimalAmounts('-1', '0')).toBe(-1);
+    expect(compareDecimalAmounts('0.1', '0.1000001')).toBe(-1);
+  });
+
+  it('propagates parse errors from compareDecimalAmounts', () => {
+    expect(() => compareDecimalAmounts('1', '1e3')).toThrow(/decimal number/);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Issue #689 — Multi-asset assets_json unauthorized and clawback policy parity
 // ---------------------------------------------------------------------------
