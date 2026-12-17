@@ -92,6 +92,8 @@ floats:
 | `1.00000001` | `1.0000000` | fail |
 | `1.00000001` | `1.0000001` | pass |
 
+The 7-decimal limit is `MAX_DECIMAL_PLACES` (equal to `DECIMAL_PRECISION`) in `src/assets.ts`. `meetsMinimumBalance` and `parseDecimalAmount` reject an amount with more than `MAX_DECIMAL_PLACES` fractional digits rather than rounding it. Only the `min_asset_balance` input in `src/checks.ts` rounds extra digits up, as described above. Boundary cases are covered by `__tests__/assets-presets-min-balance.test.ts`.
+
 ### Asset exponents and Wave payout assets
 
 Every Stellar asset — native XLM, USDC, and other Wave payout assets — is
