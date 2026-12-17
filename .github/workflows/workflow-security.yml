@@ -1,12 +1,14 @@
 name: Workflow Security
 
-# Runs zizmor static analysis on workflow files to catch credential-exfiltration
-# patterns, unpinned action references, and other security anti-patterns before
-# they are merged. Triggered on any push or PR that touches workflow files.
+# Runs zizmor static analysis and actionlint over workflow files to catch
+# credential-exfiltration patterns, unpinned action references, and other
+# security anti-patterns before they are merged. Triggered on any push or PR
+# that touches workflow files.
 #
 # Related issues:
-#   #661 — CI: run zizmor workflow security scan on workflow changes
-#   #555 — Add root .actionlint.yaml for example-workflow suppressions
+#   #661  — CI: run zizmor workflow security scan on workflow changes
+#   #555  — Add root .actionlint.yaml for example-workflow suppressions
+#   #1053 — Run actionlint over .github/workflows and docs/examples using .actionlint.yaml
 #
 # Configuration:
 #   .github/zizmor.yml  — suppression rules for known-safe patterns
@@ -19,12 +21,14 @@ on:
       - '.github/workflows/**'
       - '.github/zizmor.yml'
       - '.actionlint.yaml'
+      - 'docs/examples/**'
   pull_request:
     branches: [main, master]
     paths:
       - '.github/workflows/**'
       - '.github/zizmor.yml'
       - '.actionlint.yaml'
+      - 'docs/examples/**'
   workflow_dispatch:
 
 permissions:
@@ -59,3 +63,22 @@ jobs:
           min-severity: medium
           # Minimum confidence to report (low|medium|high)
           min-confidence: medium
+
+  actionlint:
+    name: actionlint workflow lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+
+      - name: Run actionlint
+        # v1.7.12 — pinned to full commit SHA for supply-chain safety
+        uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca  # v1.7.12
+        with:
+          # Apply project-level suppression rules (SC2086, job-needs patterns).
+          flags: '-config-file .actionlint.yaml'

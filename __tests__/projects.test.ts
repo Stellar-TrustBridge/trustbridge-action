@@ -149,6 +149,196 @@ describe('updateProjectV2Status', () => {
     expect(core.warning).toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
   });
+
+  // Issue #695 — GraphQL failure mode tests
+
+  it('skips GraphQL call entirely when projectId is empty', async () => {
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: '',
+      contentNodeId: 'content-1',
+      targetStatusValue: 'Done',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(mockGraphql).not.toHaveBeenCalled();
+  });
+
+  it('skips GraphQL call when projectId is whitespace only', async () => {
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: '   ',
+      contentNodeId: 'content-1',
+      targetStatusValue: 'Done',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(mockGraphql).not.toHaveBeenCalled();
+  });
+
+  it('skips GraphQL call when targetStatusValue is empty', async () => {
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'proj-1',
+      contentNodeId: 'content-1',
+      targetStatusValue: '',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(mockGraphql).not.toHaveBeenCalled();
+  });
+
+  it('issues a warning (not setFailed) for permission denied GraphQL errors', async () => {
+    // Simulates a token that lacks the "project" OAuth scope.
+    const permissionError = Object.assign(new Error('Permission denied: token missing "project" scope'), {
+      status: 403,
+    });
+    mockGraphql.mockRejectedValueOnce(permissionError);
+
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'proj-1',
+      contentNodeId: 'content-1',
+      targetStatusValue: 'Done',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(result.error).toBeDefined();
+    expect(core.warning).toHaveBeenCalled();
+    // Must never call setFailed — project update is non-fatal.
+    expect(core.setFailed).not.toHaveBeenCalled();
+  });
+
+  it('issues a warning (not setFailed) for network/timeout GraphQL errors', async () => {
+    const networkError = Object.assign(new Error('ECONNRESET: connection reset by peer'), {
+      code: 'ECONNRESET',
+    });
+    mockGraphql.mockRejectedValueOnce(networkError);
+
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'proj-1',
+      contentNodeId: 'content-1',
+      targetStatusValue: 'Done',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(result.error).toBeDefined();
+    expect(core.warning).toHaveBeenCalled();
+    expect(core.setFailed).not.toHaveBeenCalled();
+  });
+
+  it('handles a classic projects v1 node id gracefully (not found, non-fatal)', async () => {
+    // A v1 project id passed as a v2 node id causes the node query to return
+    // null — the action must warn and return updated: false without throwing.
+    mockGraphql.mockResolvedValueOnce({ node: null });
+
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'MDc6UHJvamVjdDE=',  // classic base64 node id
+      contentNodeId: 'content-1',
+      targetStatusValue: 'Done',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(result.error).toMatch(/not found or lacks readable fields/);
+    expect(core.warning).toHaveBeenCalled();
+    expect(core.setFailed).not.toHaveBeenCalled();
+  });
+
+  it('handles token missing project scope on fork workflows gracefully', async () => {
+    // On fork PRs the GITHUB_TOKEN never has project scope; this must soft-fail.
+    const scopeError = new Error('Although you appear to have the correct authorization, the `Stellar-TrustBridge` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.');
+    mockGraphql.mockRejectedValueOnce(scopeError);
+
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'proj-fork',
+      contentNodeId: 'content-fork',
+      targetStatusValue: 'In Progress',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(core.warning).toHaveBeenCalled();
+    expect(core.setFailed).not.toHaveBeenCalled();
+  });
+
+  it('warns when contentNodeId is missing but projectId is set', async () => {
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'proj-1',
+      contentNodeId: '',
+      targetStatusValue: 'Done',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(core.warning).toHaveBeenCalled();
+    expect(mockGraphql).not.toHaveBeenCalled();
+  });
+
+  it('succeeds for pass status value mapping', async () => {
+    mockGraphql.mockResolvedValueOnce({
+      node: {
+        fields: {
+          nodes: [
+            {
+              id: 'field-1',
+              name: 'Status',
+              options: [
+                { id: 'opt-pass', name: 'Validation Passed' },
+                { id: 'opt-fail', name: 'Validation Failed' },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    mockGraphql.mockResolvedValueOnce({
+      addProjectV2ItemById: { item: { id: 'item-pass' } },
+    });
+    mockGraphql.mockResolvedValueOnce({});
+
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'proj-1',
+      contentNodeId: 'content-1',
+      targetStatusValue: 'Validation Passed',
+    });
+
+    expect(result.updated).toBe(true);
+    expect(result.itemId).toBe('item-pass');
+  });
+
+  it('warns for invalid status option (not in the field options list)', async () => {
+    mockGraphql.mockResolvedValueOnce({
+      node: {
+        fields: {
+          nodes: [
+            {
+              id: 'field-1',
+              name: 'Status',
+              options: [{ id: 'opt-1', name: 'Open' }],
+            },
+          ],
+        },
+      },
+    });
+    mockGraphql.mockResolvedValueOnce({
+      addProjectV2ItemById: { item: { id: 'item-1' } },
+    });
+
+    const result = await updateProjectV2Status({
+      octokit: mockOctokit as any,
+      projectId: 'proj-1',
+      contentNodeId: 'content-1',
+      targetStatusValue: 'NonExistentStatus',
+    });
+
+    expect(result.updated).toBe(false);
+    expect(result.error).toMatch(/Option "NonExistentStatus" not found/);
+    expect(core.warning).toHaveBeenCalled();
+    expect(core.setFailed).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------

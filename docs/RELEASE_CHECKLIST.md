@@ -108,3 +108,53 @@ If a release is faulty:
 5. Document which release was superseded and verify the corrective release workflow.
 
 Never delete or retarget the faulty tag. The command-by-command procedure is in [BREAKING_CHANGES.md](BREAKING_CHANGES.md#rollback-recipe).
+
+---
+
+## Major bump communications (Issue #979)
+
+A major version bump (e.g. `v1.x.y` → `v2.0.0`) requires explicit communication steps beyond the standard checklist. Unannounced majors break Wave org workflows that pin a floating `v1`-style ref or rely on input defaults staying stable.
+
+### Pre-release communication
+
+1. **Open a tracking issue** titled `[major] v<N> release tracking` at least one week before tagging. Link it in the PR description and the release notes draft.
+2. **Post a migration guide** in `docs/BREAKING_CHANGES.md` under a `## v<N>` heading. At minimum, list every renamed, removed, or behavior-changed input with the old value, the new value, and the one-line fix a consumer must make.
+3. **Update all example workflows** under `docs/examples/` and `docs/` that reference the previous major:
+   - Replace pinned `@vN-1.x.y` SHAs with the new `@vN.0.0` SHA.
+   - If any input was renamed, rename it in every example.
+   - Confirm `docs/examples/cron-revalidation.yml`, `docs/examples/reusable-smoke.yml`, and `README.md`'s Quick start block all use the new major's syntax.
+4. **Update GHES compatibility notes** in `docs/GHES_COMPATIBILITY.md` if the new major requires a minimum GHES version or disables a feature on GHES.
+5. **Post a pinned announcement** in the repository Discussions (or equivalent Wave org communication channel) linking the tracking issue and migration guide.
+
+### CI gate on major bump
+
+The release workflow (`release.yml`) enforces a CI gate for major tags:
+
+- It rejects a tag whose major component does not match `package.json`'s major.
+- It requires a `## v<N>` entry in `docs/BREAKING_CHANGES.md` and prints a `::notice::` annotation.
+- It does **not** automatically notify Wave org consumers — that notification is a human step in this checklist.
+
+### Consumer migration checklist
+
+Share this block in the tracking issue so Wave org consumers can self-service their upgrades:
+
+```markdown
+## Upgrading from vN-1 to vN
+
+- [ ] Replace `uses: Stellar-TrustBridge/trustbridge-action@<old-sha>` with the new SHA from the vN release.
+- [ ] Review the renamed/removed inputs table in docs/BREAKING_CHANGES.md#vN.
+- [ ] Update any workflow that sets `<renamed_input>` to use `<new_name>` instead.
+- [ ] Re-run TrustBridge on a test issue to confirm the new behavior.
+- [ ] Remove any workarounds for the previously broken behavior if the major fixes a bug.
+```
+
+Replace `N` with the actual major version number and fill in the renamed inputs table from `BREAKING_CHANGES.md`.
+
+### Post-release steps
+
+After the `vN.0.0` tag is published and the release workflow passes:
+
+1. Close the tracking issue and link the GitHub Release.
+2. Update the pinned announcement with "released" status.
+3. Monitor the Wave org's reusable workflows for failures caused by the new major; a patch (`vN.0.1`) may be needed within the first 48 hours.
+4. Leave the `vN-1.x.y` tags intact; do not delete them. Consumers who have not yet migrated rely on the old tag's immutability.

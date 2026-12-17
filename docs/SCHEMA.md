@@ -500,3 +500,23 @@ Run it with:
 ```
 npx jest __tests__/sarif-fingerprint.test.ts
 ```
+
+## SARIF level and rule mapping
+
+`checkToSarifLevel` and `checkLabelToRuleId` in [`src/sarif.ts`](../src/sarif.ts) turn each check into a SARIF result. Tests: `__tests__/sarif-mapping-and-write.test.ts`.
+
+| Check outcome | SARIF `level` |
+|---------------|---------------|
+| passed | `note` |
+| failed | `error` |
+
+| Label contains (checked in this order) | `ruleId` |
+|----------------------------------------|----------|
+| `Account funded` | `TB001` |
+| `clawback` | `TB005` |
+| `trustline` | `TB002` |
+| `XLM reserve` | `TB003` |
+| `Horizon` | `TB004` |
+| anything else | `TB000` (generic fallback) |
+
+`writeSarifFile` validates the document against the SARIF 2.1.0 schema before writing. An invalid document throws `SarifValidationError` (its `violations` array lists each JSON-path problem) and no file is created. A path outside the workspace throws an `Error` mentioning that it must resolve inside the workspace.
