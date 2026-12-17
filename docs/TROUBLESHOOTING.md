@@ -370,6 +370,8 @@ workflow: [`docs/examples/sarif-code-scanning.yml`](examples/sarif-code-scanning
 | Alerts duplicate on every run | Changing `category` between runs, or uploading multiple runs with the same category | Keep one stable `category` per workflow/matrix leg. Fingerprints use `partialFingerprints["trustbridge/v1"]`, so identical findings dedupe automatically. |
 | Upload "succeeds" but no alerts appear | All checks passed (no results), or filtered by branch | Expected: a clean run uploads an empty `results` array. Alerts only show for the default branch and PR refs. |
 
+A `reason_code` maps to a dedicated rule only for `MILESTONE_GATE_SKIPPED` (`TB007`), `RATE_BUDGET_EXHAUSTED` (`TB009`) and `CIRCUIT_OPEN` (`TB010`) (`reasonCodeToRuleId`). Every other failing code is reported through its check label (`TB001`–`TB005`) or the generic `TB000` rule. `__tests__/sarif-rule-parity.test.ts` checks this against `schemas/reason-codes.json`.
+
 Rule IDs (`TB000`–`TB010`) and their help URIs are defined in `src/sarif.ts`
 and documented in [USAGE.md](USAGE.md#sarif-output-for-github-advanced-security).
 Never paste SARIF into public issues without checking it: addresses are

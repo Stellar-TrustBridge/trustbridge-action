@@ -104,6 +104,8 @@ floats:
 | `1.00000001` | `1.0000000` | fail |
 | `1.00000001` | `1.0000001` | pass |
 
+The 7-decimal limit is `MAX_DECIMAL_PLACES` (equal to `DECIMAL_PRECISION`) in `src/assets.ts`. `meetsMinimumBalance` and `parseDecimalAmount` reject an amount with more than `MAX_DECIMAL_PLACES` fractional digits rather than rounding it. Only the `min_asset_balance` input in `src/checks.ts` rounds extra digits up, as described above. Boundary cases are covered by `__tests__/assets-presets-min-balance.test.ts`.
+
 ### Asset exponents and Wave payout assets
 
 Every Stellar asset — native XLM, USDC, and other Wave payout assets — is
@@ -122,6 +124,16 @@ against a `min_asset_balance` written with fewer decimals (e.g. `100` vs
 | USDC | `100.5` | `100.5000000` | pass |
 
 ---
+
+## Reserve formula (`computeBaseReserveRequirement`)
+
+The dynamic reserve engine in `src/validation.ts` uses the Stellar protocol formula:
+
+```
+requirement = max(0, 2 + subentries + numSponsoring - numSponsored) * baseReserve
+```
+
+`baseReserve` defaults to 0.5 XLM. Negative, fractional or non-finite counters are sanitized (floored, or treated as 0) so a corrupt Horizon response can never lower the requirement. `computeEffectiveReserveRequirement` returns the greater of the configured `min_xlm_reserve` and this requirement plus any buffer. Fixtures live in `__tests__/validation-reserve.test.ts`.
 
 ## `min_xlm_reserve` parsing rules
 

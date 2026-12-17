@@ -1,6 +1,3 @@
-import * as core from '@actions/core';
-import { redactHorizonUrl, redactStellarAddress, redactString } from './logger';
-
 /**
  * Lightweight opt-in OpenTelemetry-compatible tracing for TrustBridge Action.
  * (Issue #299)
@@ -58,6 +55,9 @@ import { redactHorizonUrl, redactStellarAddress, redactString } from './logger';
  *
  * See docs/USAGE.md#opentelemetry-tracing for the full guide.
  */
+
+import * as core from '@actions/core';
+import { redactStellarAddress, redactHorizonUrl, redactString } from './logger';
 
 // ---------------------------------------------------------------------------
 // Types — mirror the OTel data model

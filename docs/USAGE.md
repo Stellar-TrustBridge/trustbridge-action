@@ -380,6 +380,15 @@ Using `network: testnet` automatically populates:
 - **Horizon URL:** `https://horizon-testnet.stellar.org`
 - **Asset Code:** `USDC`
 - **Asset Issuer:** `GBBD47IF6LWK2P7MDEVSCWR7DPUWV3NY3DTQEVFL4TWVC5GIOTASHEX2` (Circle Testnet USDC issuer)
+
+### Preset table
+
+Preset names are matched case-insensitively and trimmed (`CAMPAIGN_PRESETS` in `src/assets.ts`, covered by `__tests__/assets-presets-min-balance.test.ts`). Unknown names are not presets.
+
+| Preset | Network | Horizon URL | Asset | `min_xlm_reserve` |
+|--------|---------|-------------|-------|-------------------|
+| `testnet`, `testnet-usdc` | testnet | `https://horizon-testnet.stellar.org` | `USDC` (testnet issuer) | `1.5` |
+| `public`, `mainnet` | public | `https://horizon.stellar.org` | `USDC` (mainnet issuer) | `1.5` |
 - **Minimum XLM Reserve:** `1.5`
 
 > **Network safety validation:**
