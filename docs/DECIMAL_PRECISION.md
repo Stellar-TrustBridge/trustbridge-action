@@ -67,6 +67,18 @@ compares integer stroops instead (see below).
 
 ---
 
+### `parseDecimalAmount` errors
+
+`parseDecimalAmount` and `compareDecimalAmounts` throw these stable messages (covered by `__tests__/assets.test.ts`):
+
+| Input | Error message |
+|-------|---------------|
+| Empty or whitespace-only | `amount must be a non-empty decimal string.` |
+| Not `-?digits(.digits)?` (for example `1e5`, `.5`, `1.`, `+1`) | `amount must be a decimal number. Received: "<input>"` |
+| More than 7 fractional digits | `amount "<input>" has <n> fractional digits; Stellar assets support at most 7.` |
+
+Leading zeros and surrounding whitespace are accepted; exponent notation is rejected.
+
 ## `min_asset_balance` comparison (stroop precision)
 
 Credit-asset balances can reach 922,337,203,685.4775807 units, where a

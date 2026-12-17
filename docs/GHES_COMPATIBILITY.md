@@ -44,6 +44,16 @@
 | GHES 3.x | 50 | Same as github.com |
 | GHES 4.x | 50 | Same as github.com |
 
+### When a GHES instance uses different annotation limits
+
+The 50-per-request cap above is the documented default, and TrustBridge always sends at most 50 annotations per Checks API request. A GHES administrator can lower or raise the limits an instance enforces. TrustBridge does not read those limits from the server; it degrades as follows:
+
+- **Lower limit than 50:** the Checks API rejects the request. The run does not fail on the annotation write alone. Failing checks are still listed in `checks_json`, the PR comment and the Job Summary, so gate on the `ready` / `reason_code` outputs rather than on annotations.
+- **Higher limit than 50:** TrustBridge keeps sending 50. Extra headroom on the server is not used, and only the first 50 checks become annotations.
+- **Workflow annotations** (`core.warning` / `core.error`): the runner caps these per step and per job. Annotations past the cap are dropped from the run page but remain in the log.
+
+Treat annotation counts as presentation only. They differ between github.com and GHES and must never be used as a payout gate.
+
 ## Actions Outputs, Summaries and Annotations (Issue #897)
 
 This matrix covers the Actions runtime surfaces that TrustBridge writes to:
