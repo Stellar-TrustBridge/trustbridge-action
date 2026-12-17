@@ -41,6 +41,12 @@ export interface RepoAllowlistMatchResult {
    * pattern can never grant access, even accidentally.
    */
   rejectedPatterns: RejectedRepoAllowlistPattern[];
+  /**
+   * When `allowed` is false due to a deny-list match, the deny-list pattern
+   * that matched. `undefined` when the repository was simply not in the
+   * allow-list rather than being explicitly denied.
+   */
+  deniedByPattern?: RepoAllowlistPattern;
 }
 
 const VALID_OWNER_REPO_SEGMENT = /^[A-Za-z0-9._-]+$/;
@@ -91,6 +97,17 @@ function classifyInvalidRepoAllowlistPattern(
  * (GitHub treats `owner/repo` names as case-insensitive for routing), and
  * leading/trailing whitespace on each configured pattern is ignored.
  *
+ * **Deny-list precedence** (Issue #982): when `denyPatterns` is supplied,
+ * any `repository` that matches a deny-list pattern is rejected even when it
+ * also matches an allow-list pattern. This lets operators carve out specific
+ * risky repositories from an org-wide `"owner/*"` grant without having to
+ * enumerate every other repository in the allow-list.
+ * - Invalid/malformed deny-list patterns are rejected (collected into
+ *   `rejectedPatterns`) and never grant a denial — a typo in the deny-list
+ *   can never accidentally block a repository that was not intended to be
+ *   blocked.
+ * - An empty deny-list behaves exactly the same as no deny-list.
+ *
  * **Fail-closed design** (Issue #855 — "must not validate arbitrary forks
  * or unrelated private repos"):
  * - An **empty allowlist denies every repository**. This is the opposite of
@@ -119,6 +136,7 @@ function classifyInvalidRepoAllowlistPattern(
 export function matchesRepoAllowlist(
   repository: string,
   patterns: readonly RepoAllowlistPattern[],
+  denyPatterns: readonly RepoAllowlistPattern[] = [],
 ): RepoAllowlistMatchResult {
   const rejectedPatterns: RejectedRepoAllowlistPattern[] = [];
   const validPatterns: RepoAllowlistPattern[] = [];
@@ -129,6 +147,18 @@ export function matchesRepoAllowlist(
       rejectedPatterns.push({ pattern, reason: rejection });
     } else {
       validPatterns.push(pattern.trim());
+    }
+  }
+
+  // Process deny-list patterns (Issue #982). Invalid ones go into rejectedPatterns
+  // and are never evaluated — a typo cannot accidentally deny anything.
+  const validDenyPatterns: RepoAllowlistPattern[] = [];
+  for (const pattern of denyPatterns) {
+    const rejection = classifyInvalidRepoAllowlistPattern(pattern);
+    if (rejection) {
+      rejectedPatterns.push({ pattern, reason: rejection });
+    } else {
+      validDenyPatterns.push(pattern.trim());
     }
   }
 
@@ -149,6 +179,27 @@ export function matchesRepoAllowlist(
     };
   }
   const [repoOwner, repoName] = repoSegments.map((s) => s.toLowerCase());
+
+  // Helper: does the given normalized owner/repo match a pattern?
+  function matchesPattern(pattern: RepoAllowlistPattern): boolean {
+    const segments = pattern.split('/');
+    const patternOwner = segments[0].toLowerCase();
+    if (patternOwner !== repoOwner) return false;
+    if (segments.length === 1 || segments[1] === '*') return true;
+    return segments[1].toLowerCase() === repoName;
+  }
+
+  // Deny-list takes precedence: check it first (Issue #982).
+  for (const denyPattern of validDenyPatterns) {
+    if (matchesPattern(denyPattern)) {
+      return {
+        allowed: false,
+        reason: `"${repository}" is explicitly denied by deny-list pattern "${denyPattern}".`,
+        deniedByPattern: denyPattern,
+        rejectedPatterns,
+      };
+    }
+  }
 
   for (const pattern of validPatterns) {
     const segments = pattern.split('/');

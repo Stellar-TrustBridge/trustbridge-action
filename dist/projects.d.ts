@@ -20,6 +20,12 @@ export interface RepoAllowlistMatchResult {
      * pattern can never grant access, even accidentally.
      */
     rejectedPatterns: RejectedRepoAllowlistPattern[];
+    /**
+     * When `allowed` is false due to a deny-list match, the deny-list pattern
+     * that matched. `undefined` when the repository was simply not in the
+     * allow-list rather than being explicitly denied.
+     */
+    deniedByPattern?: RepoAllowlistPattern;
 }
 /**
  * Decide whether `repository` (a `"owner/repo"` string, as reported by
@@ -33,6 +39,17 @@ export interface RepoAllowlistMatchResult {
  * Matching is **case-insensitive** on both the owner and repo segments
  * (GitHub treats `owner/repo` names as case-insensitive for routing), and
  * leading/trailing whitespace on each configured pattern is ignored.
+ *
+ * **Deny-list precedence** (Issue #982): when `denyPatterns` is supplied,
+ * any `repository` that matches a deny-list pattern is rejected even when it
+ * also matches an allow-list pattern. This lets operators carve out specific
+ * risky repositories from an org-wide `"owner/*"` grant without having to
+ * enumerate every other repository in the allow-list.
+ * - Invalid/malformed deny-list patterns are rejected (collected into
+ *   `rejectedPatterns`) and never grant a denial — a typo in the deny-list
+ *   can never accidentally block a repository that was not intended to be
+ *   blocked.
+ * - An empty deny-list behaves exactly the same as no deny-list.
  *
  * **Fail-closed design** (Issue #855 — "must not validate arbitrary forks
  * or unrelated private repos"):
@@ -59,7 +76,7 @@ export interface RepoAllowlistMatchResult {
  * repos must check `github.context.payload.repository.archived` itself
  * before or after calling this function).
  */
-export declare function matchesRepoAllowlist(repository: string, patterns: readonly RepoAllowlistPattern[]): RepoAllowlistMatchResult;
+export declare function matchesRepoAllowlist(repository: string, patterns: readonly RepoAllowlistPattern[], denyPatterns?: readonly RepoAllowlistPattern[]): RepoAllowlistMatchResult;
 export interface ProjectV2FieldOption {
     id: string;
     name: string;

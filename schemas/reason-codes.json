@@ -214,6 +214,16 @@
       "valid": false,
       "emittedBy": "src/index.ts (assets_json multi-asset gating, when the primary check is SUCCESS)",
       "since": "v1"
+    },
+    {
+      "code": "LABEL_SKIP",
+      "description": "Validation was skipped because a configured skip_when_label matched a label on the issue or PR. All check rows are set to Skipped. No Horizon request was made.",
+      "accountFunded": false,
+      "trustlineExists": false,
+      "xlmReserveMet": false,
+      "valid": false,
+      "emittedBy": "src/checks.ts (skipWhenLabelResult, when skip_when_label matches an active label)",
+      "since": "v1"
     }
   ]
 }

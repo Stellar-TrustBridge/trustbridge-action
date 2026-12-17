@@ -90,6 +90,21 @@ export interface CheckConfig {
   clawbackStrictMode?: boolean;
 
   // ---------------------------------------------------------------------------
+  // Skip-when-label gate (Issue #981)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Label names (comma-separated or array) that short-circuit all checks when
+   * present on the triggering issue or PR. When any of the configured labels is
+   * found in `activeLabels`, the entire validation run is skipped and the
+   * summary reports why exactly once per run — no silent greenwash.
+   *
+   * Example: `skipWhenLabel: ['wave:skip', 'maintenance']` stops validation
+   * for issues/PRs tagged with either label.
+   */
+  skipWhenLabel?: string | string[];
+
+  // ---------------------------------------------------------------------------
   // SEP-0001 home domain check (optional, off by default)
   // ---------------------------------------------------------------------------
 
@@ -912,6 +927,123 @@ function explainReserveRequirement(reserve: ReserveRequirement): string {
   const subentryWord = reserve.subentryCount === 1 ? 'subentry' : 'subentries';
   const formula = `(2 + ${reserve.subentryCount} ${subentryWord}${sponsorClause}) × ${STELLAR_BASE_RESERVE_XLM} XLM`;
   return `protocol minimum **${reserve.protocolMinimum} XLM** = ${formula}, floor **${reserve.configuredFloor} XLM**`;
+}
+
+// ---------------------------------------------------------------------------
+// Issue #981 — skip-when-label gate
+// ---------------------------------------------------------------------------
+
+/**
+ * Parse `config.skipWhenLabel` into a normalized, deduplicated list of label
+ * names. Returns an empty array when unset.
+ */
+export function parseSkipWhenLabels(config: Pick<CheckConfig, 'skipWhenLabel'>): string[] {
+  const raw = config.skipWhenLabel;
+  if (!raw) return [];
+  const list = Array.isArray(raw)
+    ? raw
+    : raw.split(',');
+  return [...new Set(list.map((l) => l.trim()).filter(Boolean))];
+}
+
+/**
+ * Result of a skip-when-label evaluation (Issue #981).
+ *
+ * When `skipped` is true the caller should skip all Horizon checks and return
+ * a {@link ValidationResult} with every check row set to 'Skipped', together
+ * with the `summaryLine` surfaced in the sticky comment so a Wave operator
+ * can tell at a glance why the run did not validate.
+ */
+export interface SkipWhenLabelResult {
+  /** True when at least one configured skip label is present in `activeLabels`. */
+  skipped: boolean;
+  /**
+   * The first label that matched, when `skipped` is true.
+   * `undefined` when `skipped` is false.
+   */
+  matchedLabel?: string;
+  /**
+   * All configured skip labels that were found in `activeLabels`.
+   * Empty when `skipped` is false.
+   */
+  matchedLabels: string[];
+  /**
+   * Audit-friendly one-line summary (safe for Markdown and log output).
+   * Present when `skipped` is true; empty string when false.
+   *
+   * Example:
+   * "⏭️ Validation skipped — label `wave:skip` is present (skip_when_label)."
+   */
+  summaryLine: string;
+}
+
+/**
+ * Evaluate whether any configured skip-when-label is active.
+ *
+ * @param config       The `CheckConfig` carrying `skipWhenLabel`.
+ * @param activeLabels Labels currently on the issue/PR (plain strings, not
+ *                     GitHub API objects).
+ * @returns            A {@link SkipWhenLabelResult} describing whether and
+ *                     why the run should be skipped.
+ */
+export function evaluateSkipWhenLabel(
+  config: Pick<CheckConfig, 'skipWhenLabel'>,
+  activeLabels: readonly string[],
+): SkipWhenLabelResult {
+  const skipLabels = parseSkipWhenLabels(config);
+  if (skipLabels.length === 0 || activeLabels.length === 0) {
+    return { skipped: false, matchedLabels: [], summaryLine: '' };
+  }
+
+  const activeLower = activeLabels.map((l) => l.trim().toLowerCase());
+  const matched = skipLabels.filter((sl) => activeLower.includes(sl.toLowerCase()));
+
+  if (matched.length === 0) {
+    return { skipped: false, matchedLabels: [], summaryLine: '' };
+  }
+
+  const displayLabel = matched[0];
+  const extraCount = matched.length - 1;
+  const extraClause = extraCount > 0 ? ` (and ${extraCount} more)` : '';
+  const summaryLine =
+    `⏭️ Validation skipped — label \`${displayLabel}\`${extraClause} is present (skip_when_label).`;
+
+  return {
+    skipped: true,
+    matchedLabel: displayLabel,
+    matchedLabels: matched,
+    summaryLine,
+  };
+}
+
+/**
+ * Build a ValidationResult that marks every check as 'Skipped' because a
+ * skip-when-label matched (Issue #981).
+ *
+ * The result is `valid: false` with every check row set to `'Skipped'` so
+ * downstream consumers (badge, SARIF, comment) can distinguish it from a
+ * genuine failure. The `reasonCode` is set to `LABEL_SKIP` for metrics.
+ *
+ * The `summaryLine` from {@link evaluateSkipWhenLabel} is attached to the
+ * first check's `detail` so the sticky comment shows an audit-friendly
+ * explanation without cluttering the other rows.
+ */
+export function skipWhenLabelResult(skipResult: SkipWhenLabelResult): ValidationResult {
+  const detail = skipResult.summaryLine || 'Skipped';
+  return {
+    valid: false,
+    accountFunded: false,
+    trustlineExists: false,
+    xlmBalance: '0',
+    xlmReserveMet: false,
+    reasonCode: 'LABEL_SKIP',
+    checks: [
+      { passed: false, label: 'Account funded', detail: 'Skipped' },
+      { passed: false, label: 'USDC trustline', detail: 'Skipped' },
+      { passed: false, label: 'XLM reserve', detail: 'Skipped' },
+    ],
+    remediation: detail,
+  };
 }
 
 export function runAccountChecks(

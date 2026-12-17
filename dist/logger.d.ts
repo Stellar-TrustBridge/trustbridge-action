@@ -345,6 +345,74 @@ export declare function buildHorizonRetryLogContext(event: HorizonRetryEvent): L
 export declare function formatHorizonRetryMessage(event: HorizonRetryEvent): string;
 export declare const logger: StructuredLogger;
 /**
+ * Stable JSONL record shape emitted by {@link emitJsonlLogLine}.
+ *
+ * Every field is present on every line so consumers can parse without
+ * conditional branching. Sensitive values (Stellar addresses, Horizon URLs,
+ * secrets) are run through the same redaction pipeline as the human-readable
+ * logger before they appear here.
+ */
+export interface JsonlLogRecord {
+    /** ISO-8601 UTC timestamp (ms precision). */
+    ts: string;
+    /** Severity level. */
+    level: 'info' | 'warning' | 'error' | 'debug';
+    /** Redacted log message. */
+    msg: string;
+    /** Stable reason_code, or 'unknown' when not supplied. */
+    reason_code: string;
+    /** Stable check label, or 'unknown' when not supplied. */
+    check: string;
+    /** Remaining context fields (redacted). */
+    [key: string]: unknown;
+}
+/** Environment variable that enables JSONL output mode (Issue #980). */
+export declare const JSONL_MODE_ENV_VAR = "TRUSTBRIDGE_LOG_FORMAT";
+/** Value of {@link JSONL_MODE_ENV_VAR} that activates JSONL mode. */
+export declare const JSONL_MODE_VALUE = "jsonl";
+/**
+ * True when JSONL output mode is active.
+ *
+ * Checks the `TRUSTBRIDGE_LOG_FORMAT` environment variable. Set it to
+ * `jsonl` in your workflow to switch from human-readable logs to
+ * newline-delimited JSON (one JSON object per log line) suitable for
+ * ingestion by Wave CI platforms.
+ *
+ * ```yaml
+ * env:
+ *   TRUSTBRIDGE_LOG_FORMAT: jsonl
+ * ```
+ */
+export declare function isJsonlModeEnabled(env?: NodeJS.ProcessEnv): boolean;
+/**
+ * Serialize a log message and context into a single JSONL line.
+ *
+ * The output is a JSON object with stable keys (`ts`, `level`, `msg`,
+ * `reason_code`, `check`) followed by every redacted context field. No
+ * newline characters appear inside field values so each record is exactly
+ * one line.
+ *
+ * All string values are redacted through {@link redactString}; Stellar
+ * addresses through {@link redactStellarAddress}; Horizon URLs through
+ * {@link redactHorizonUrl}; sensitive key names through
+ * {@link isSensitiveSecretKey}. This mirrors the same redaction contract as
+ * {@link formatStructuredLog} so JSONL output is never less safe than the
+ * human-readable output it replaces.
+ */
+export declare function formatJsonlLine(level: JsonlLogRecord['level'], message: string, context?: LogContext, now?: () => string): string;
+/**
+ * Emit one JSONL log line through the matching `@actions/core` channel.
+ *
+ * Uses the same level-to-channel mapping as {@link emit}: `error` →
+ * `core.error`, `warning` → `core.warning`, `debug` → `core.debug`,
+ * everything else → `core.info`.
+ *
+ * When JSONL mode is **not** active this is a no-op — the caller is
+ * responsible for routing to the appropriate function (JSONL vs human-readable)
+ * before calling this.
+ */
+export declare function emitJsonlLogLine(level: JsonlLogRecord['level'], message: string, context?: LogContext): void;
+/**
  * Emit a summary for every Horizon retry window that still has suppressed
  * warnings (Issue #924). Call once when the run ends so the final window is
  * not lost. Safe to call when nothing was suppressed.

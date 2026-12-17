@@ -23,6 +23,16 @@ export declare function classifyCheckKind(label: string): CheckKind;
 export declare function listSkippedCheckKinds(result: Pick<ValidationResult, 'checks'>): CheckKind[];
 export declare function formatFailureSummary(result: ValidationResult): string;
 /**
+ * Returns the audit-friendly summary line when a ValidationResult was
+ * produced by a skip-when-label gate (Issue #981).
+ *
+ * Returns the `remediation` field (which carries the
+ * `SkipWhenLabelResult.summaryLine`) when every check row says 'Skipped'
+ * and the reason_code is `LABEL_SKIP`. Returns `undefined` for any other
+ * result so callers can safely do `formatSkipWhenLabelSummary(result) ?? ''`.
+ */
+export declare function formatSkipWhenLabelSummary(result: Pick<ValidationResult, 'checks' | 'reasonCode' | 'remediation'>): string | undefined;
+/**
  * Render a Job Summary section explaining why Horizon checks paused. Returns
  * an empty string when the circuit is not open. Only the error class name is
  * shown; raw Horizon bodies and error messages are never included.

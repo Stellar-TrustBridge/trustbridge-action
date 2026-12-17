@@ -45,6 +45,29 @@ Funding account GABC...STUV
 
 `__tests__/logger.test.ts` is the authoritative specification for redaction behavior. It covers `G`, `C`, and `M` address masking, context allowlist enforcement, and the comment-body exception. Any change to `src/logger.ts` must keep these tests green; treat them as the source of truth when in doubt.
 
+### JSON-lines mode (Issue #980)
+
+TrustBridge supports a machine-ingestible JSONL output mode activated by setting the environment variable:
+
+```yaml
+env:
+  TRUSTBRIDGE_LOG_FORMAT: jsonl
+```
+
+When enabled, every structured log line is emitted as a single JSON object (one record per line, no trailing comma) rather than a human-readable string. Each record has the following stable keys:
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `ts` | `string` | ISO-8601 UTC timestamp (ms precision) |
+| `level` | `string` | Severity: `info`, `warning`, `error`, or `debug` |
+| `msg` | `string` | Redacted log message |
+| `reason_code` | `string` | Stable reason code (or `unknown`) |
+| `check` | `string` | Check label (or `unknown`) |
+| `correlation_id` | `string?` | Per-run correlation id (when set) |
+| *…context* | varies | Any additional redacted context fields |
+
+All sensitive values (Stellar addresses, Horizon URLs, secrets) are redacted through the same pipeline as the human-readable logger before appearing in JSONL output. The format is stable and safe to ingest without field-by-field scraping.
+
 ### privacy_mode
 
 `privacy_mode` is a separate control from log redaction and affects *outputs* (comments and webhook responses) rather than the Actions log itself:

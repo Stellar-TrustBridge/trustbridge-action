@@ -54,6 +54,16 @@ export interface CheckConfig {
     /** When true, a clawback-enabled trustline fails the check instead of only warning. Default: false. */
     clawbackStrictMode?: boolean;
     /**
+     * Label names (comma-separated or array) that short-circuit all checks when
+     * present on the triggering issue or PR. When any of the configured labels is
+     * found in `activeLabels`, the entire validation run is skipped and the
+     * summary reports why exactly once per run — no silent greenwash.
+     *
+     * Example: `skipWhenLabel: ['wave:skip', 'maintenance']` stops validation
+     * for issues/PRs tagged with either label.
+     */
+    skipWhenLabel?: string | string[];
+    /**
      * When true, TrustBridge fetches the issuer account from Horizon and
      * inspects the `home_domain` field.  Off by default so existing USDC
      * workflows are unaffected.
@@ -393,6 +403,64 @@ export declare const STROOPS_PER_UNIT = 10000000n;
 export declare function toStroops(value: string | number, rounding?: 'floor' | 'ceil'): bigint;
 /** Format integer stroops as a 7-decimal amount string, e.g. `15000000n` → `'1.5000000'`. */
 export declare function formatStroops(stroops: bigint): string;
+/**
+ * Parse `config.skipWhenLabel` into a normalized, deduplicated list of label
+ * names. Returns an empty array when unset.
+ */
+export declare function parseSkipWhenLabels(config: Pick<CheckConfig, 'skipWhenLabel'>): string[];
+/**
+ * Result of a skip-when-label evaluation (Issue #981).
+ *
+ * When `skipped` is true the caller should skip all Horizon checks and return
+ * a {@link ValidationResult} with every check row set to 'Skipped', together
+ * with the `summaryLine` surfaced in the sticky comment so a Wave operator
+ * can tell at a glance why the run did not validate.
+ */
+export interface SkipWhenLabelResult {
+    /** True when at least one configured skip label is present in `activeLabels`. */
+    skipped: boolean;
+    /**
+     * The first label that matched, when `skipped` is true.
+     * `undefined` when `skipped` is false.
+     */
+    matchedLabel?: string;
+    /**
+     * All configured skip labels that were found in `activeLabels`.
+     * Empty when `skipped` is false.
+     */
+    matchedLabels: string[];
+    /**
+     * Audit-friendly one-line summary (safe for Markdown and log output).
+     * Present when `skipped` is true; empty string when false.
+     *
+     * Example:
+     * "⏭️ Validation skipped — label `wave:skip` is present (skip_when_label)."
+     */
+    summaryLine: string;
+}
+/**
+ * Evaluate whether any configured skip-when-label is active.
+ *
+ * @param config       The `CheckConfig` carrying `skipWhenLabel`.
+ * @param activeLabels Labels currently on the issue/PR (plain strings, not
+ *                     GitHub API objects).
+ * @returns            A {@link SkipWhenLabelResult} describing whether and
+ *                     why the run should be skipped.
+ */
+export declare function evaluateSkipWhenLabel(config: Pick<CheckConfig, 'skipWhenLabel'>, activeLabels: readonly string[]): SkipWhenLabelResult;
+/**
+ * Build a ValidationResult that marks every check as 'Skipped' because a
+ * skip-when-label matched (Issue #981).
+ *
+ * The result is `valid: false` with every check row set to `'Skipped'` so
+ * downstream consumers (badge, SARIF, comment) can distinguish it from a
+ * genuine failure. The `reasonCode` is set to `LABEL_SKIP` for metrics.
+ *
+ * The `summaryLine` from {@link evaluateSkipWhenLabel} is attached to the
+ * first check's `detail` so the sticky comment shows an audit-friendly
+ * explanation without cluttering the other rows.
+ */
+export declare function skipWhenLabelResult(skipResult: SkipWhenLabelResult): ValidationResult;
 export declare function runAccountChecks(account: HorizonAccount, config: CheckConfig, 
 /**
  * Asset issuer account used for the SEP-0001 home domain check (Issue

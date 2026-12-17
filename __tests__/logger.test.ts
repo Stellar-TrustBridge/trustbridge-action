@@ -996,3 +996,141 @@ describe('Horizon retry warning sampling (Issue #924)', () => {
     expect(summary.context.reasonCode).toBe('HORIZON_RETRIES_EXHAUSTED');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #980 — JSON-lines (JSONL) mode for machine-ingestible CI logs
+// ---------------------------------------------------------------------------
+
+import {
+  isJsonlModeEnabled,
+  formatJsonlLine,
+  emitJsonlLogLine,
+  JSONL_MODE_ENV_VAR,
+  JSONL_MODE_VALUE,
+  JsonlLogRecord,
+} from '../src/logger';
+
+describe('isJsonlModeEnabled (Issue #980)', () => {
+  it('returns true when TRUSTBRIDGE_LOG_FORMAT=jsonl', () => {
+    expect(isJsonlModeEnabled({ [JSONL_MODE_ENV_VAR]: 'jsonl' })).toBe(true);
+  });
+
+  it('is case-insensitive (JSONL, Jsonl)', () => {
+    expect(isJsonlModeEnabled({ [JSONL_MODE_ENV_VAR]: 'JSONL' })).toBe(true);
+    expect(isJsonlModeEnabled({ [JSONL_MODE_ENV_VAR]: 'Jsonl' })).toBe(true);
+  });
+
+  it('returns false when env var is absent', () => {
+    expect(isJsonlModeEnabled({})).toBe(false);
+  });
+
+  it('returns false when env var is set to a different value', () => {
+    expect(isJsonlModeEnabled({ [JSONL_MODE_ENV_VAR]: 'text' })).toBe(false);
+    expect(isJsonlModeEnabled({ [JSONL_MODE_ENV_VAR]: '' })).toBe(false);
+  });
+
+  it('trims whitespace around the value', () => {
+    expect(isJsonlModeEnabled({ [JSONL_MODE_ENV_VAR]: '  jsonl  ' })).toBe(true);
+  });
+});
+
+describe('formatJsonlLine (Issue #980)', () => {
+  const fixedTs = '2026-01-01T00:00:00.000Z';
+  const now = () => fixedTs;
+
+  it('returns a valid JSON string', () => {
+    const line = formatJsonlLine('info', 'hello', {}, now);
+    expect(() => JSON.parse(line)).not.toThrow();
+  });
+
+  it('contains the stable required keys', () => {
+    const record: JsonlLogRecord = JSON.parse(formatJsonlLine('info', 'hello', {}, now));
+    expect(record).toHaveProperty('ts', fixedTs);
+    expect(record).toHaveProperty('level', 'info');
+    expect(record).toHaveProperty('msg', 'hello');
+    expect(record).toHaveProperty('reason_code');
+    expect(record).toHaveProperty('check');
+  });
+
+  it('propagates context keys to the record', () => {
+    const record: JsonlLogRecord = JSON.parse(
+      formatJsonlLine('warning', 'msg', { component: 'horizon', reason_code: 'RC1', check: 'trustline' }, now),
+    );
+    expect(record.component).toBe('horizon');
+    expect(record.reason_code).toBe('RC1');
+    expect(record.check).toBe('trustline');
+    expect(record.level).toBe('warning');
+  });
+
+  it('uses DEFAULT_REASON_CODE and DEFAULT_CHECK_LABEL when context is empty', () => {
+    const record: JsonlLogRecord = JSON.parse(formatJsonlLine('info', 'msg', {}, now));
+    expect(record.reason_code).toBe('unknown');
+    expect(record.check).toBe('unknown');
+  });
+
+  it('redacts Stellar addresses from the message', () => {
+    const record: JsonlLogRecord = JSON.parse(
+      formatJsonlLine('info', `address ${VALID_G_ADDRESS}`, {}, now),
+    );
+    expect(record.msg).not.toContain(VALID_G_ADDRESS);
+    expect(record.msg).toContain('GAAA...AWHF');
+  });
+
+  it('redacts Stellar addresses in context values', () => {
+    const record: JsonlLogRecord = JSON.parse(
+      formatJsonlLine('info', 'msg', { stellarAddress: VALID_G_ADDRESS }, now),
+    );
+    const raw = JSON.stringify(record);
+    expect(raw).not.toContain(VALID_G_ADDRESS);
+  });
+
+  it('produces exactly one line (no embedded newlines)', () => {
+    const line = formatJsonlLine('info', 'line one\nline two', {}, now);
+    // The serialized JSON may escape \n; what matters is the outer line count.
+    expect(line.split('\n').length).toBe(1);
+  });
+
+  it('error level is reflected in the record', () => {
+    const record: JsonlLogRecord = JSON.parse(formatJsonlLine('error', 'boom', {}, now));
+    expect(record.level).toBe('error');
+  });
+});
+
+describe('emitJsonlLogLine (Issue #980)', () => {
+  beforeEach(() => { jest.clearAllMocks(); });
+
+  it('calls core.info for info level', () => {
+    emitJsonlLogLine('info', 'test message', {});
+    expect(core.info).toHaveBeenCalledTimes(1);
+    const call = (core.info as jest.Mock).mock.calls[0][0] as string;
+    expect(() => JSON.parse(call)).not.toThrow();
+    expect(JSON.parse(call).level).toBe('info');
+  });
+
+  it('calls core.warning for warning level', () => {
+    emitJsonlLogLine('warning', 'warn msg', {});
+    expect(core.warning).toHaveBeenCalledTimes(1);
+    const call = (core.warning as jest.Mock).mock.calls[0][0] as string;
+    expect(JSON.parse(call).level).toBe('warning');
+  });
+
+  it('calls core.error for error level', () => {
+    emitJsonlLogLine('error', 'err msg', {});
+    expect(core.error).toHaveBeenCalledTimes(1);
+    const call = (core.error as jest.Mock).mock.calls[0][0] as string;
+    expect(JSON.parse(call).level).toBe('error');
+  });
+
+  it('calls core.debug for debug level', () => {
+    emitJsonlLogLine('debug', 'dbg msg', {});
+    expect(core.debug).toHaveBeenCalledTimes(1);
+    const call = (core.debug as jest.Mock).mock.calls[0][0] as string;
+    expect(JSON.parse(call).level).toBe('debug');
+  });
+
+  it('never leaks a raw Stellar address', () => {
+    emitJsonlLogLine('info', `Checking ${VALID_G_ADDRESS}`, { stellarAddress: VALID_G_ADDRESS });
+    const call = (core.info as jest.Mock).mock.calls[0][0] as string;
+    expect(call).not.toContain(VALID_G_ADDRESS);
+  });
+});

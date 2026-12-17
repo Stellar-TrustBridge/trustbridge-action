@@ -35,6 +35,7 @@ export const REASON_CODES = [
   'SAC_ISSUER_NOT_VERIFIABLE',
   'HORIZON_WAIT_BUDGET_EXHAUSTED',
   'EXTRA_TRUSTLINE_MISSING',
+  'LABEL_SKIP',
 ] as const;
 
 /** Every value `ValidationResult.reasonCode` (src/checks.ts) may hold. */

@@ -508,3 +508,86 @@ describe('matchesRepoAllowlist', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// matchesRepoAllowlist — deny-list precedence (Issue #982)
+// ---------------------------------------------------------------------------
+
+describe('matchesRepoAllowlist deny-list', () => {
+  describe('deny-list overrides allow-list', () => {
+    it('denies a repo that matches both allow-list and deny-list', () => {
+      const result = matchesRepoAllowlist(
+        'MyOrg/risky-repo',
+        ['MyOrg/*'],
+        ['MyOrg/risky-repo'],
+      );
+      expect(result.allowed).toBe(false);
+      expect(result.deniedByPattern).toBe('MyOrg/risky-repo');
+      expect(result.reason).toContain('explicitly denied');
+    });
+
+    it('denies via org-wide deny-list pattern', () => {
+      const result = matchesRepoAllowlist(
+        'BadOrg/any-repo',
+        ['BadOrg/*'],
+        ['BadOrg/*'],
+      );
+      expect(result.allowed).toBe(false);
+      expect(result.deniedByPattern).toBe('BadOrg/*');
+    });
+
+    it('allows a repo not on the deny-list even when other repos in org are denied', () => {
+      const result = matchesRepoAllowlist(
+        'MyOrg/safe-repo',
+        ['MyOrg/*'],
+        ['MyOrg/risky-repo'],
+      );
+      expect(result.allowed).toBe(true);
+      expect(result.matchedPattern).toBe('MyOrg/*');
+    });
+  });
+
+  describe('deny-list with invalid patterns (fail-closed)', () => {
+    it('rejects a malformed deny-list pattern and never applies it as a denial', () => {
+      // A glob in the deny-list is invalid — it should not accidentally deny anything.
+      const result = matchesRepoAllowlist(
+        'MyOrg/safe-repo',
+        ['MyOrg/*'],
+        ['My*/safe-repo'],
+      );
+      expect(result.allowed).toBe(true);
+      expect(result.rejectedPatterns).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ pattern: 'My*/safe-repo', reason: 'ambiguous_glob' }),
+        ]),
+      );
+    });
+
+    it('empty deny-list behaves the same as no deny-list', () => {
+      const withEmpty = matchesRepoAllowlist('owner/repo', ['owner/repo'], []);
+      const withoutDeny = matchesRepoAllowlist('owner/repo', ['owner/repo']);
+      expect(withEmpty.allowed).toBe(true);
+      expect(withoutDeny.allowed).toBe(true);
+    });
+  });
+
+  describe('deny-list is case-insensitive', () => {
+    it('denies when deny pattern uses different casing than repository', () => {
+      const result = matchesRepoAllowlist(
+        'myorg/RISKY-REPO',
+        ['myorg/*'],
+        ['MyOrg/risky-repo'],
+      );
+      expect(result.allowed).toBe(false);
+      expect(result.deniedByPattern).toBe('MyOrg/risky-repo');
+    });
+  });
+
+  describe('idempotence with deny-list', () => {
+    it('returns the identical result across repeated calls', () => {
+      const a = matchesRepoAllowlist('owner/repo', ['owner/*'], ['owner/repo']);
+      const b = matchesRepoAllowlist('owner/repo', ['owner/*'], ['owner/repo']);
+      expect(a).toEqual(b);
+    });
+  });
+});

@@ -64,6 +64,7 @@ code here will fail the build.
 | `CONTRACT_NOT_FOUND` | C-address destination check · `src/index.ts` | No | The Soroban C-address payout destination was not found on the configured Soroban RPC. The contract must exist on-chain before it is eligible for payout. |
 | `RATE_LIMIT_EXHAUSTED` | `HorizonRateLimitError` · `src/horizon.ts` | No (budget exhausted) | Horizon returned HTTP 429 and all retry attempts were exhausted (or `retry_max_total_wait_ms` budget was exceeded). |
 | `PIN_MISMATCH` | `HorizonPinMismatchError` · `src/horizon.ts` | No | The Horizon TLS certificate fingerprint did not match `horizon_pin_fingerprint`. Not retried — a fingerprint mismatch means the certificate has changed or a MITM is present. Update `horizon_pin_fingerprint` or investigate the endpoint. (Issue #303) |
+| `LABEL_SKIP` | `skipWhenLabelResult` · `src/checks.ts` | n/a (skip, not failure) | A label configured in `skip_when_label` is present on the issue or PR, so all Horizon checks were skipped. No account state was determined. Remove the label or reconfigure `skip_when_label` to resume validation. |
 
 ### Notes
 
@@ -73,7 +74,7 @@ code here will fail the build.
 - `RATE_LIMIT_EXHAUSTED` is distinct from `HORIZON_ERROR`: it specifically indicates the 429-retry budget was consumed, which may indicate high org-wide concurrency. Consider `rpc_fallback_url` or a self-hosted Horizon node.
 - `CIRCUIT_OPEN`, `RATE_BUDGET_EXHAUSTED`, and the `HORIZON_*` / `TLS_ERROR` family all report **infrastructure** conditions where the account state is genuinely *unknown* — not known-bad. Do not ask the wallet owner to fix their account in response to these; re-run once the endpoint or budget recovers.
 - `RATE_BUDGET_EXHAUSTED` is distinct from `RATE_LIMIT_EXHAUSTED`: the former is our own request budget (`horizon_max_requests`) being consumed, the latter is Horizon returning HTTP 429 after retries.
-- Skip codes (`MILESTONE_GATE_SKIPPED`, `MAINTAINER_SKIPPED`) mean no checks ran. They are not validation failures, and `ready` differs between them (`false` for the milestone gate, `true` for the maintainer skip). Branch on the code itself rather than assuming a skip implies failure.
+- Skip codes (`MILESTONE_GATE_SKIPPED`, `MAINTAINER_SKIPPED`, `LABEL_SKIP`) mean no checks ran. They are not validation failures, and `ready` differs between them (`false` for the milestone gate and label-skip, `true` for the maintainer skip). Branch on the code itself rather than assuming a skip implies failure.
 
 <!-- ERROR_CATALOG_END -->
 
