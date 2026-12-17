@@ -57128,6 +57128,9 @@ exports.formatXlmDeficit = formatXlmDeficit;
 exports.formatAssetDeficit = formatAssetDeficit;
 exports.toStroops = toStroops;
 exports.formatStroops = formatStroops;
+exports.parseSkipWhenLabels = parseSkipWhenLabels;
+exports.evaluateSkipWhenLabel = evaluateSkipWhenLabel;
+exports.skipWhenLabelResult = skipWhenLabelResult;
 exports.runAccountChecks = runAccountChecks;
 exports.unfundedAccountResult = unfundedAccountResult;
 exports.getFailedCheckLabels = getFailedCheckLabels;
@@ -57640,6 +57643,81 @@ function explainReserveRequirement(reserve) {
     const subentryWord = reserve.subentryCount === 1 ? 'subentry' : 'subentries';
     const formula = `(2 + ${reserve.subentryCount} ${subentryWord}${sponsorClause}) × ${exports.STELLAR_BASE_RESERVE_XLM} XLM`;
     return `protocol minimum **${reserve.protocolMinimum} XLM** = ${formula}, floor **${reserve.configuredFloor} XLM**`;
+}
+// ---------------------------------------------------------------------------
+// Issue #981 — skip-when-label gate
+// ---------------------------------------------------------------------------
+/**
+ * Parse `config.skipWhenLabel` into a normalized, deduplicated list of label
+ * names. Returns an empty array when unset.
+ */
+function parseSkipWhenLabels(config) {
+    const raw = config.skipWhenLabel;
+    if (!raw)
+        return [];
+    const list = Array.isArray(raw)
+        ? raw
+        : raw.split(',');
+    return [...new Set(list.map((l) => l.trim()).filter(Boolean))];
+}
+/**
+ * Evaluate whether any configured skip-when-label is active.
+ *
+ * @param config       The `CheckConfig` carrying `skipWhenLabel`.
+ * @param activeLabels Labels currently on the issue/PR (plain strings, not
+ *                     GitHub API objects).
+ * @returns            A {@link SkipWhenLabelResult} describing whether and
+ *                     why the run should be skipped.
+ */
+function evaluateSkipWhenLabel(config, activeLabels) {
+    const skipLabels = parseSkipWhenLabels(config);
+    if (skipLabels.length === 0 || activeLabels.length === 0) {
+        return { skipped: false, matchedLabels: [], summaryLine: '' };
+    }
+    const activeLower = activeLabels.map((l) => l.trim().toLowerCase());
+    const matched = skipLabels.filter((sl) => activeLower.includes(sl.toLowerCase()));
+    if (matched.length === 0) {
+        return { skipped: false, matchedLabels: [], summaryLine: '' };
+    }
+    const displayLabel = matched[0];
+    const extraCount = matched.length - 1;
+    const extraClause = extraCount > 0 ? ` (and ${extraCount} more)` : '';
+    const summaryLine = `⏭️ Validation skipped — label \`${displayLabel}\`${extraClause} is present (skip_when_label).`;
+    return {
+        skipped: true,
+        matchedLabel: displayLabel,
+        matchedLabels: matched,
+        summaryLine,
+    };
+}
+/**
+ * Build a ValidationResult that marks every check as 'Skipped' because a
+ * skip-when-label matched (Issue #981).
+ *
+ * The result is `valid: false` with every check row set to `'Skipped'` so
+ * downstream consumers (badge, SARIF, comment) can distinguish it from a
+ * genuine failure. The `reasonCode` is set to `LABEL_SKIP` for metrics.
+ *
+ * The `summaryLine` from {@link evaluateSkipWhenLabel} is attached to the
+ * first check's `detail` so the sticky comment shows an audit-friendly
+ * explanation without cluttering the other rows.
+ */
+function skipWhenLabelResult(skipResult) {
+    const detail = skipResult.summaryLine || 'Skipped';
+    return {
+        valid: false,
+        accountFunded: false,
+        trustlineExists: false,
+        xlmBalance: '0',
+        xlmReserveMet: false,
+        reasonCode: 'LABEL_SKIP',
+        checks: [
+            { passed: false, label: 'Account funded', detail: 'Skipped' },
+            { passed: false, label: 'USDC trustline', detail: 'Skipped' },
+            { passed: false, label: 'XLM reserve', detail: 'Skipped' },
+        ],
+        remediation: detail,
+    };
 }
 function runAccountChecks(account, config, 
 /**
@@ -67456,7 +67534,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.logger = exports.HORIZON_RETRY_REASON_CODES = exports.HORIZON_RETRY_LOG_FIELDS = exports.horizonRetrySampler = exports.RepeatWarningSampler = exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = exports.HORIZON_RETRY_SAMPLE_BURST = exports.LOG_CONTEXT_KEY_ALLOWLIST = exports.CORRELATION_ID_LOG_KEY = exports.DEFAULT_CHECK_LABEL = exports.DEFAULT_REASON_CODE = exports.STRUCTURED_FIELD_KEYS = void 0;
+exports.JSONL_MODE_VALUE = exports.JSONL_MODE_ENV_VAR = exports.logger = exports.HORIZON_RETRY_REASON_CODES = exports.HORIZON_RETRY_LOG_FIELDS = exports.horizonRetrySampler = exports.RepeatWarningSampler = exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = exports.HORIZON_RETRY_SAMPLE_BURST = exports.LOG_CONTEXT_KEY_ALLOWLIST = exports.CORRELATION_ID_LOG_KEY = exports.DEFAULT_CHECK_LABEL = exports.DEFAULT_REASON_CODE = exports.STRUCTURED_FIELD_KEYS = void 0;
 exports.setLogCorrelationId = setLogCorrelationId;
 exports.getLogCorrelationId = getLogCorrelationId;
 exports.withStructuredFields = withStructuredFields;
@@ -67477,6 +67555,9 @@ exports.horizonRetryLogLevel = horizonRetryLogLevel;
 exports.redactHorizonBaseUrl = redactHorizonBaseUrl;
 exports.buildHorizonRetryLogContext = buildHorizonRetryLogContext;
 exports.formatHorizonRetryMessage = formatHorizonRetryMessage;
+exports.isJsonlModeEnabled = isJsonlModeEnabled;
+exports.formatJsonlLine = formatJsonlLine;
+exports.emitJsonlLogLine = emitJsonlLogLine;
 exports.flushHorizonRetrySamples = flushHorizonRetrySamples;
 exports.log = log;
 exports.debug = debug;
@@ -68291,6 +68372,90 @@ function formatHorizonRetryMessage(event) {
     return `Horizon retries exhausted (${reasonCode}): ${what} on ${event.endpointKind} endpoint after ${event.attempt + 1}/${event.maxAttempts} attempt(s)`;
 }
 exports.logger = new StructuredLogger();
+/** Environment variable that enables JSONL output mode (Issue #980). */
+exports.JSONL_MODE_ENV_VAR = 'TRUSTBRIDGE_LOG_FORMAT';
+/** Value of {@link JSONL_MODE_ENV_VAR} that activates JSONL mode. */
+exports.JSONL_MODE_VALUE = 'jsonl';
+/**
+ * True when JSONL output mode is active.
+ *
+ * Checks the `TRUSTBRIDGE_LOG_FORMAT` environment variable. Set it to
+ * `jsonl` in your workflow to switch from human-readable logs to
+ * newline-delimited JSON (one JSON object per log line) suitable for
+ * ingestion by Wave CI platforms.
+ *
+ * ```yaml
+ * env:
+ *   TRUSTBRIDGE_LOG_FORMAT: jsonl
+ * ```
+ */
+function isJsonlModeEnabled(env = process.env) {
+    return (env[exports.JSONL_MODE_ENV_VAR] ?? '').trim().toLowerCase() === exports.JSONL_MODE_VALUE;
+}
+/**
+ * Serialize a log message and context into a single JSONL line.
+ *
+ * The output is a JSON object with stable keys (`ts`, `level`, `msg`,
+ * `reason_code`, `check`) followed by every redacted context field. No
+ * newline characters appear inside field values so each record is exactly
+ * one line.
+ *
+ * All string values are redacted through {@link redactString}; Stellar
+ * addresses through {@link redactStellarAddress}; Horizon URLs through
+ * {@link redactHorizonUrl}; sensitive key names through
+ * {@link isSensitiveSecretKey}. This mirrors the same redaction contract as
+ * {@link formatStructuredLog} so JSONL output is never less safe than the
+ * human-readable output it replaces.
+ */
+function formatJsonlLine(level, message, context = {}, now = () => new Date().toISOString()) {
+    const safeContext = redactContext(withStructuredFields(context));
+    const record = {
+        ts: now(),
+        level,
+        msg: redactString(message),
+        reason_code: String(safeContext.reason_code ?? exports.DEFAULT_REASON_CODE),
+        check: String(safeContext.check ?? exports.DEFAULT_CHECK_LABEL),
+    };
+    // Spread remaining context keys (excluding ones already in the fixed schema).
+    const fixedKeys = new Set(['reason_code', 'check']);
+    for (const [k, v] of Object.entries(safeContext)) {
+        if (!fixedKeys.has(k)) {
+            record[k] = v;
+        }
+    }
+    // Attach the per-run correlation id when set.
+    const cid = getLogCorrelationId();
+    if (cid && !record[exports.CORRELATION_ID_LOG_KEY]) {
+        record[exports.CORRELATION_ID_LOG_KEY] = cid;
+    }
+    return JSON.stringify(record);
+}
+/**
+ * Emit one JSONL log line through the matching `@actions/core` channel.
+ *
+ * Uses the same level-to-channel mapping as {@link emit}: `error` →
+ * `core.error`, `warning` → `core.warning`, `debug` → `core.debug`,
+ * everything else → `core.info`.
+ *
+ * When JSONL mode is **not** active this is a no-op — the caller is
+ * responsible for routing to the appropriate function (JSONL vs human-readable)
+ * before calling this.
+ */
+function emitJsonlLogLine(level, message, context = {}) {
+    const line = formatJsonlLine(level, message, context);
+    if (level === 'error') {
+        core.error(line);
+    }
+    else if (level === 'warning') {
+        core.warning(line);
+    }
+    else if (level === 'debug') {
+        core.debug(line);
+    }
+    else {
+        core.info(line);
+    }
+}
 /**
  * Emit a summary for every Horizon retry window that still has suppressed
  * warnings (Issue #924). Call once when the run ends so the final window is
@@ -71123,6 +71288,17 @@ function classifyInvalidRepoAllowlistPattern(pattern) {
  * (GitHub treats `owner/repo` names as case-insensitive for routing), and
  * leading/trailing whitespace on each configured pattern is ignored.
  *
+ * **Deny-list precedence** (Issue #982): when `denyPatterns` is supplied,
+ * any `repository` that matches a deny-list pattern is rejected even when it
+ * also matches an allow-list pattern. This lets operators carve out specific
+ * risky repositories from an org-wide `"owner/*"` grant without having to
+ * enumerate every other repository in the allow-list.
+ * - Invalid/malformed deny-list patterns are rejected (collected into
+ *   `rejectedPatterns`) and never grant a denial — a typo in the deny-list
+ *   can never accidentally block a repository that was not intended to be
+ *   blocked.
+ * - An empty deny-list behaves exactly the same as no deny-list.
+ *
  * **Fail-closed design** (Issue #855 — "must not validate arbitrary forks
  * or unrelated private repos"):
  * - An **empty allowlist denies every repository**. This is the opposite of
@@ -71148,7 +71324,7 @@ function classifyInvalidRepoAllowlistPattern(pattern) {
  * repos must check `github.context.payload.repository.archived` itself
  * before or after calling this function).
  */
-function matchesRepoAllowlist(repository, patterns) {
+function matchesRepoAllowlist(repository, patterns, denyPatterns = []) {
     const rejectedPatterns = [];
     const validPatterns = [];
     for (const pattern of patterns) {
@@ -71158,6 +71334,18 @@ function matchesRepoAllowlist(repository, patterns) {
         }
         else {
             validPatterns.push(pattern.trim());
+        }
+    }
+    // Process deny-list patterns (Issue #982). Invalid ones go into rejectedPatterns
+    // and are never evaluated — a typo cannot accidentally deny anything.
+    const validDenyPatterns = [];
+    for (const pattern of denyPatterns) {
+        const rejection = classifyInvalidRepoAllowlistPattern(pattern);
+        if (rejection) {
+            rejectedPatterns.push({ pattern, reason: rejection });
+        }
+        else {
+            validDenyPatterns.push(pattern.trim());
         }
     }
     if (validPatterns.length === 0) {
@@ -71176,6 +71364,27 @@ function matchesRepoAllowlist(repository, patterns) {
         };
     }
     const [repoOwner, repoName] = repoSegments.map((s) => s.toLowerCase());
+    // Helper: does the given normalized owner/repo match a pattern?
+    function matchesPattern(pattern) {
+        const segments = pattern.split('/');
+        const patternOwner = segments[0].toLowerCase();
+        if (patternOwner !== repoOwner)
+            return false;
+        if (segments.length === 1 || segments[1] === '*')
+            return true;
+        return segments[1].toLowerCase() === repoName;
+    }
+    // Deny-list takes precedence: check it first (Issue #982).
+    for (const denyPattern of validDenyPatterns) {
+        if (matchesPattern(denyPattern)) {
+            return {
+                allowed: false,
+                reason: `"${repository}" is explicitly denied by deny-list pattern "${denyPattern}".`,
+                deniedByPattern: denyPattern,
+                rejectedPatterns,
+            };
+        }
+    }
     for (const pattern of validPatterns) {
         const segments = pattern.split('/');
         const patternOwner = segments[0].toLowerCase();
@@ -72185,6 +72394,7 @@ exports.REASON_CODES = [
     'SAC_ISSUER_NOT_VERIFIABLE',
     'HORIZON_WAIT_BUDGET_EXHAUSTED',
     'EXTRA_TRUSTLINE_MISSING',
+    'LABEL_SKIP',
 ];
 const REASON_CODE_SET = new Set(exports.REASON_CODES);
 /** Codes that only appear on batch rows (`batch_summary_json`), never on the run-level `reason_code`. */
@@ -75603,6 +75813,7 @@ exports.isCheckSkipped = isCheckSkipped;
 exports.classifyCheckKind = classifyCheckKind;
 exports.listSkippedCheckKinds = listSkippedCheckKinds;
 exports.formatFailureSummary = formatFailureSummary;
+exports.formatSkipWhenLabelSummary = formatSkipWhenLabelSummary;
 exports.formatCircuitOpenSummary = formatCircuitOpenSummary;
 exports.isClawbackStrictFailure = isClawbackStrictFailure;
 exports.countClawbackStrictFailures = countClawbackStrictFailures;
@@ -75672,6 +75883,27 @@ function formatFailureSummary(result) {
     return summary.failedLabels.length > 0
         ? summary.failedLabels.join(', ')
         : 'none';
+}
+// ---------------------------------------------------------------------------
+// Issue #981 — skip-when-label audit-friendly summary line
+// ---------------------------------------------------------------------------
+/**
+ * Returns the audit-friendly summary line when a ValidationResult was
+ * produced by a skip-when-label gate (Issue #981).
+ *
+ * Returns the `remediation` field (which carries the
+ * `SkipWhenLabelResult.summaryLine`) when every check row says 'Skipped'
+ * and the reason_code is `LABEL_SKIP`. Returns `undefined` for any other
+ * result so callers can safely do `formatSkipWhenLabelSummary(result) ?? ''`.
+ */
+function formatSkipWhenLabelSummary(result) {
+    if (result.reasonCode !== 'LABEL_SKIP')
+        return undefined;
+    if (!Array.isArray(result.checks) || result.checks.length === 0)
+        return undefined;
+    if (!result.checks.every((c) => c.detail === 'Skipped'))
+        return undefined;
+    return result.remediation ?? '⏭️ Validation skipped (skip_when_label).';
 }
 // ---------------------------------------------------------------------------
 // #788 — Circuit-open metrics in the Job Summary

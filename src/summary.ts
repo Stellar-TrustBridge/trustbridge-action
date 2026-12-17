@@ -75,6 +75,26 @@ export function formatFailureSummary(result: ValidationResult): string {
 }
 
 // ---------------------------------------------------------------------------
+// Issue #981 — skip-when-label audit-friendly summary line
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns the audit-friendly summary line when a ValidationResult was
+ * produced by a skip-when-label gate (Issue #981).
+ *
+ * Returns the `remediation` field (which carries the
+ * `SkipWhenLabelResult.summaryLine`) when every check row says 'Skipped'
+ * and the reason_code is `LABEL_SKIP`. Returns `undefined` for any other
+ * result so callers can safely do `formatSkipWhenLabelSummary(result) ?? ''`.
+ */
+export function formatSkipWhenLabelSummary(result: Pick<ValidationResult, 'checks' | 'reasonCode' | 'remediation'>): string | undefined {
+  if (result.reasonCode !== 'LABEL_SKIP') return undefined;
+  if (!Array.isArray(result.checks) || result.checks.length === 0) return undefined;
+  if (!result.checks.every((c) => c.detail === 'Skipped')) return undefined;
+  return result.remediation ?? '⏭️ Validation skipped (skip_when_label).';
+}
+
+// ---------------------------------------------------------------------------
 // #788 — Circuit-open metrics in the Job Summary
 // ---------------------------------------------------------------------------
 

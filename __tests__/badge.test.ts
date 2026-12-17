@@ -372,3 +372,61 @@ describe('generateBadgeETag (Issue #796)', () => {
     expect(generateBadgeETag('skipped')).toBe(generateBadgeETag('skipped'));
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #983 — skipped state must have a distinct color from fail
+// ---------------------------------------------------------------------------
+
+describe('badge skipped color is distinct from fail (Issue #983)', () => {
+  it('skipped badge URL uses lightgrey, not red', () => {
+    const skippedUrl = generateBadgeUrl('skipped');
+    const failUrl = generateBadgeUrl('fail');
+    expect(skippedUrl).toContain('lightgrey');
+    expect(failUrl).toContain('red');
+    expect(skippedUrl).not.toContain('red');
+    expect(failUrl).not.toContain('lightgrey');
+  });
+
+  it('skipped badge URL contains Skipped label, fail contains Not%20Ready', () => {
+    expect(generateBadgeUrl('skipped')).toContain('Skipped');
+    expect(generateBadgeUrl('fail')).toContain('Not%20Ready');
+  });
+
+  it('generateBadgeSnippets uses skipped color for all-skipped result', () => {
+    const snippets = generateBadgeSnippets(skippedResult);
+    expect(snippets.url).toContain('lightgrey');
+    expect(snippets.url).not.toContain('red');
+    expect(snippets.markdown).toContain('lightgrey');
+  });
+
+  it('generateBadgeSnippets uses fail color for a normal fail result', () => {
+    const snippets = generateBadgeSnippets(failResult);
+    expect(snippets.url).toContain('red');
+    expect(snippets.url).not.toContain('lightgrey');
+  });
+
+  it('a partially-skipped result (not all checks skipped) still uses fail color', () => {
+    const partialSkip: ValidationResult = {
+      valid: false,
+      accountFunded: false,
+      trustlineExists: false,
+      xlmBalance: '0',
+      xlmReserveMet: false,
+      checks: [
+        { passed: false, label: 'Account funded', detail: 'Skipped' },
+        { passed: false, label: 'USDC trustline', detail: 'Not found' },
+      ],
+    };
+    const snippets = generateBadgeSnippets(partialSkip);
+    expect(snippets.url).toContain('red');
+    expect(snippets.url).not.toContain('lightgrey');
+  });
+
+  it('getBadgeAltText returns distinct text for skipped vs fail', () => {
+    // Import getBadgeAltText inline — it's exported for accessibility consumers.
+    const { getBadgeAltText } = require('../src/badge');
+    expect(getBadgeAltText('skipped')).toBe('TrustBridge Skipped');
+    expect(getBadgeAltText('fail')).toBe('TrustBridge Not Ready');
+    expect(getBadgeAltText('skipped')).not.toBe(getBadgeAltText('fail'));
+  });
+});

@@ -26,6 +26,9 @@ import {
   formatStroops,
   STELLAR_BASE_RESERVE_XLM,
   STELLAR_MIN_ACCOUNT_BALANCE_XLM,
+  evaluateSkipWhenLabel,
+  parseSkipWhenLabels,
+  skipWhenLabelResult,
 } from '../src/checks';
 import { HorizonAccount, fetchClaimableBalanceCount } from '../src/horizon';
 import { formatCommentBody, CommentConfig } from '../src/comment';
@@ -35,8 +38,7 @@ import {
   unauthorizedTrustlineSarifSeverity,
   TRUSTLINE_RULE_ID,
   UNAUTHORIZED_TRUSTLINE_RULE_ID,
-} from '../src/sarif';
-import { parseUnauthorizedTrustlinePolicy } from '../src/inputs';
+} from '../src/sarif';import { parseUnauthorizedTrustlinePolicy } from '../src/inputs';
 
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const TEST_ADDRESS = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
@@ -2483,5 +2485,115 @@ describe('Issue #865: combined authorization and clawback policy', () => {
     });
     expect(result.reasonCode).toBe('TRUSTLINE_UNAUTHORIZED');
     expect(result.remediation).toMatch(/authorize this trustline/i);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #981 — skip-when-label gate
+// ---------------------------------------------------------------------------
+
+describe('parseSkipWhenLabels (Issue #981)', () => {
+  it('returns empty array when skipWhenLabel is undefined', () => {
+    expect(parseSkipWhenLabels({})).toEqual([]);
+  });
+
+  it('parses a comma-separated string into individual labels', () => {
+    expect(parseSkipWhenLabels({ skipWhenLabel: 'wave:skip,maintenance' })).toEqual(['wave:skip', 'maintenance']);
+  });
+
+  it('trims whitespace around individual labels', () => {
+    expect(parseSkipWhenLabels({ skipWhenLabel: ' wave:skip , maintenance ' })).toEqual(['wave:skip', 'maintenance']);
+  });
+
+  it('deduplicates repeated labels', () => {
+    expect(parseSkipWhenLabels({ skipWhenLabel: 'wave:skip,wave:skip' })).toEqual(['wave:skip']);
+  });
+
+  it('filters out empty strings', () => {
+    expect(parseSkipWhenLabels({ skipWhenLabel: 'wave:skip,,maintenance' })).toEqual(['wave:skip', 'maintenance']);
+  });
+
+  it('accepts an array of labels', () => {
+    expect(parseSkipWhenLabels({ skipWhenLabel: ['wave:skip', 'maintenance'] })).toEqual(['wave:skip', 'maintenance']);
+  });
+});
+
+describe('evaluateSkipWhenLabel (Issue #981)', () => {
+  it('returns skipped=false when skipWhenLabel is not configured', () => {
+    const result = evaluateSkipWhenLabel({}, ['wave:skip']);
+    expect(result.skipped).toBe(false);
+    expect(result.summaryLine).toBe('');
+  });
+
+  it('returns skipped=false when no active labels match', () => {
+    const result = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, ['bug', 'help wanted']);
+    expect(result.skipped).toBe(false);
+    expect(result.matchedLabels).toEqual([]);
+  });
+
+  it('returns skipped=true when a configured label is active', () => {
+    const result = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, ['wave:skip', 'bug']);
+    expect(result.skipped).toBe(true);
+    expect(result.matchedLabel).toBe('wave:skip');
+    expect(result.matchedLabels).toEqual(['wave:skip']);
+  });
+
+  it('summary line mentions the matched label', () => {
+    const result = evaluateSkipWhenLabel({ skipWhenLabel: 'maintenance' }, ['maintenance']);
+    expect(result.summaryLine).toContain('maintenance');
+    expect(result.summaryLine).toContain('skip_when_label');
+  });
+
+  it('is case-insensitive on active label matching', () => {
+    const result = evaluateSkipWhenLabel({ skipWhenLabel: 'Wave:Skip' }, ['wave:skip']);
+    expect(result.skipped).toBe(true);
+  });
+
+  it('reports all matched labels when multiple are present', () => {
+    const result = evaluateSkipWhenLabel(
+      { skipWhenLabel: 'wave:skip,maintenance' },
+      ['wave:skip', 'maintenance', 'bug'],
+    );
+    expect(result.matchedLabels).toEqual(['wave:skip', 'maintenance']);
+  });
+
+  it('summary line mentions extra count when more than one label matches', () => {
+    const result = evaluateSkipWhenLabel(
+      { skipWhenLabel: 'wave:skip,maintenance' },
+      ['wave:skip', 'maintenance'],
+    );
+    expect(result.summaryLine).toContain('and 1 more');
+  });
+
+  it('returns skipped=false when activeLabels is empty', () => {
+    const result = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, []);
+    expect(result.skipped).toBe(false);
+  });
+});
+
+describe('skipWhenLabelResult (Issue #981)', () => {
+  it('returns valid=false', () => {
+    const skip = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, ['wave:skip']);
+    const result = skipWhenLabelResult(skip);
+    expect(result.valid).toBe(false);
+  });
+
+  it('sets reasonCode to LABEL_SKIP', () => {
+    const skip = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, ['wave:skip']);
+    const result = skipWhenLabelResult(skip);
+    expect(result.reasonCode).toBe('LABEL_SKIP');
+  });
+
+  it('marks every check row as Skipped', () => {
+    const skip = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, ['wave:skip']);
+    const result = skipWhenLabelResult(skip);
+    expect(result.checks.length).toBeGreaterThan(0);
+    expect(result.checks.every((c) => c.detail === 'Skipped')).toBe(true);
+  });
+
+  it('attaches the summaryLine to remediation', () => {
+    const skip = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, ['wave:skip']);
+    const result = skipWhenLabelResult(skip);
+    expect(result.remediation).toBe(skip.summaryLine);
   });
 });

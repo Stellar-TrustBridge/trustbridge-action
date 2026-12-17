@@ -2,6 +2,7 @@ import { ValidationResult } from '../src/checks';
 import {
   summarizeChecks,
   formatFailureSummary,
+  formatSkipWhenLabelSummary,
   aggregateDigest,
   formatDigestComment,
   DigestEntry,
@@ -166,5 +167,58 @@ describe('formatDigestComment', () => {
     const report = aggregateDigest(entries);
     const comment = formatDigestComment(report);
     expect(comment).toContain('more (capped at');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #981 — skip-when-label audit-friendly summary line
+// ---------------------------------------------------------------------------
+
+describe('formatSkipWhenLabelSummary (Issue #981)', () => {
+  it('returns the remediation string when reason_code is LABEL_SKIP and all checks are Skipped', () => {
+    const result = {
+      reasonCode: 'LABEL_SKIP' as ValidationResult['reasonCode'],
+      checks: [
+        { passed: false, label: 'Account funded', detail: 'Skipped' },
+        { passed: false, label: 'USDC trustline', detail: 'Skipped' },
+      ],
+      remediation: '⏭️ Validation skipped — label `wave:skip` is present (skip_when_label).',
+    };
+    expect(formatSkipWhenLabelSummary(result)).toBe(result.remediation);
+  });
+
+  it('returns default summary when remediation is absent', () => {
+    const result = {
+      reasonCode: 'LABEL_SKIP' as ValidationResult['reasonCode'],
+      checks: [{ passed: false, label: 'Account funded', detail: 'Skipped' }],
+    };
+    expect(formatSkipWhenLabelSummary(result)).toMatch(/skip_when_label/i);
+  });
+
+  it('returns undefined for a normal fail result', () => {
+    const result = {
+      reasonCode: 'ACCOUNT_NOT_FUNDED' as ValidationResult['reasonCode'],
+      checks: [{ passed: false, label: 'Account funded', detail: 'Not found' }],
+    };
+    expect(formatSkipWhenLabelSummary(result)).toBeUndefined();
+  });
+
+  it('returns undefined when checks are not all Skipped', () => {
+    const result = {
+      reasonCode: 'LABEL_SKIP' as ValidationResult['reasonCode'],
+      checks: [
+        { passed: false, label: 'Account funded', detail: 'Skipped' },
+        { passed: false, label: 'USDC trustline', detail: 'Not found' },
+      ],
+    };
+    expect(formatSkipWhenLabelSummary(result)).toBeUndefined();
+  });
+
+  it('returns undefined when checks array is empty', () => {
+    const result = {
+      reasonCode: 'LABEL_SKIP' as ValidationResult['reasonCode'],
+      checks: [],
+    };
+    expect(formatSkipWhenLabelSummary(result)).toBeUndefined();
   });
 });
