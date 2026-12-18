@@ -188,7 +188,7 @@ Test coverage: `__tests__/correlation-id.test.ts`.
 
 ## Ledger freshness check reports "unknown" (Issue #1045)
 
-`check_ledger_freshness` reads the Horizon root (`GET /`). `fetchHorizonRoot` rejects on a non-2xx status (`Horizon root endpoint returned HTTP 503`), a non-JSON body, or a response slower than the timeout (`Horizon root endpoint timed out after Nms`). `checkLedgerFreshness` converts these, a missing `history_latest_ledger_closed_at`, an unparseable timestamp and excessive clock skew into `status: "unknown"` with a message ending in `fail-open`: the run proceeds and `freshness_check_failed` / `freshness_check_unknown` metrics are recorded. Only `status: "stale"` (lag above `max_ledger_lag_seconds`) can block, when `ledger_freshness_fail_on_stale: true`. Treat repeated "unknown" results as a Horizon outage and check `horizon_url`.
+`check_ledger_freshness` reads the Horizon root (`GET /`). `fetchHorizonRoot` rejects on a non-2xx status (`Horizon root endpoint returned HTTP 503`), a non-JSON body, or a response slower than the timeout (`Horizon root endpoint timed out after Nms`). `checkLedgerFreshness` converts these, a missing `history_latest_ledger_closed_at`, an unparseable timestamp and excessive clock skew into `status: "unknown"` and **fails closed**: `fresh: false` with a stable `reason` (`fetch_failed`, `missing_closed_at`, `unparseable_closed_at`, `clock_skew`; `stale` for a lag above `max_ledger_lag_seconds`) and a message containing `Failing closed`. Unreadable freshness is never treated as fresh data. `freshness_check_failed` / `freshness_check_unknown` metrics are recorded. Treat repeated "unknown" results as a Horizon outage and check `horizon_url`.
 
 ## Friendbot funding failed
 

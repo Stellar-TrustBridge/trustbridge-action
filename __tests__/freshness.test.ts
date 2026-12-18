@@ -61,7 +61,7 @@ describe('freshness TTL for cached Horizon account payloads', () => {
 // ---------------------------------------------------------------------------
 // Issue #1045 — fetchHorizonRoot / checkLedgerFreshness error handling
 // ---------------------------------------------------------------------------
-import { fetchHorizonRoot, checkLedgerFreshness } from '../src/freshness';
+import { fetchHorizonRoot, checkLedgerFreshness, FRESHNESS_REASONS } from '../src/freshness';
 
 describe('fetchHorizonRoot (Issue #1045)', () => {
   const okResponse = (body: unknown): Response =>
@@ -110,7 +110,7 @@ describe('fetchHorizonRoot (Issue #1045)', () => {
   });
 });
 
-describe('checkLedgerFreshness reports a documented unknown status, never throws (Issue #1045)', () => {
+describe('checkLedgerFreshness fails closed with a documented reason, never throws (Issue #1045)', () => {
   const okResponse = (body: unknown): Response =>
     ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
 
@@ -121,19 +121,23 @@ describe('checkLedgerFreshness reports a documented unknown status, never throws
 
   it('stale: an old ledger is reported stale', async () => {
     const fetchFn = jest.fn().mockResolvedValue(okResponse({ history_latest_ledger_closed_at: new Date(Date.now() - 600_000).toISOString() }));
-    await expect(checkLedgerFreshness('https://h', { fetchFn, maxLagSeconds: 60 })).resolves.toMatchObject({ status: 'stale', fresh: false });
+    await expect(checkLedgerFreshness('https://h', { fetchFn, maxLagSeconds: 60 })).resolves.toMatchObject({ status: 'stale', fresh: false, reason: 'stale' });
   });
 
   it.each([
-    ['missing history_latest_ledger_closed_at', async () => okResponse({ history_latest_ledger: 1 }), /history_latest_ledger_closed_at; freshness unknown/],
-    ['unparseable close time', async () => okResponse({ history_latest_ledger_closed_at: 'not-a-date' }), /could not be parsed/],
-    ['a 5xx response', async () => ({ ok: false, status: 502, json: async () => ({}) }) as unknown as Response, /HTTP 502/],
-    ['a non-JSON body', async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad json'); } }) as unknown as Response, /bad json/],
-  ])('%s -> status "unknown" with an actionable message', async (_name, impl, message) => {
+    ['missing history_latest_ledger_closed_at', async () => okResponse({ history_latest_ledger: 1 }), /history_latest_ledger_closed_at; freshness unknown/, 'missing_closed_at'],
+    ['unparseable close time', async () => okResponse({ history_latest_ledger_closed_at: 'not-a-date' }), /could not be parsed/, 'unparseable_closed_at'],
+    ['a ledger close time far in the future', async () => okResponse({ history_latest_ledger_closed_at: new Date(Date.now() + 3_600_000).toISOString() }), /in the future/, 'clock_skew'],
+    ['a 5xx response', async () => ({ ok: false, status: 502, json: async () => ({}) }) as unknown as Response, /HTTP 502/, 'fetch_failed'],
+    ['a non-JSON body', async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad json'); } }) as unknown as Response, /bad json/, 'fetch_failed'],
+  ])('%s -> fails closed (fresh: false, status "unknown") with a documented reason', async (_name, impl, message, reason) => {
     const result = await checkLedgerFreshness('https://h', { fetchFn: jest.fn(impl) });
     expect(result.status).toBe('unknown');
-    expect(result.lagSeconds).toBeNull();
+    if (reason !== 'clock_skew') expect(result.lagSeconds).toBeNull();
     expect(result.message).toMatch(message);
-    expect(result.message).toMatch(/fail-open/);
+    expect(result.fresh).toBe(false);
+    expect(result.reason).toBe(reason);
+    expect(FRESHNESS_REASONS).toContain(reason);
+    expect(result.message).toMatch(/[Ff]ail(ing|s)? closed/);
   });
 });
