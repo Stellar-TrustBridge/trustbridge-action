@@ -339,6 +339,8 @@ The zip contains:
 
 Nothing sensitive is included: `github_token`, webhook secrets, anything whose name contains `token`, `secret` or `password`, Stellar secret seeds, GitHub and bearer tokens, JWTs and PEM private keys are replaced, and every Stellar address is masked to first-4/last-4. Lines longer than 1 KiB are cut before redaction, and each file is capped at 256 KiB. The same input always produces the same bytes, so re-running writes nothing new, and the archive is written to a temporary file and renamed, so an interrupted run never leaves a truncated zip.
 
+Bounds (enforced and covered by `__tests__/diagnostics-zip.test.ts`): `diagnostics_zip_max_bytes` must be between 4096 (`DIAGNOSTICS_ZIP_MIN_BYTES`) and 52428800 (`DIAGNOSTICS_ZIP_MAX_BYTES_CEILING`) — values outside the range are **rejected** with a message naming both bounds, not silently clamped. Each file inside the bundle is capped at 262144 bytes (`DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES`; a longer file is cut and ends with `[truncated by trustbridge-action]`), and any line longer than 1024 characters is cut and ends with `...[line truncated]`. `diagnostics_zip_status` is always one of `written`, `unchanged`, `disabled`, `invalid_path`, `invalid_max_bytes`, `too_large`, `write_failed`.
+
 The `diagnostics_zip_path` must end in `.zip` and resolve inside `GITHUB_WORKSPACE`. If the bundle exceeds `diagnostics_zip_max_bytes`, optional files are dropped (extra files first, then `diagnostics.md`, then `run-info.json`) and listed under `omitted` in the manifest.
 
 A bundle problem never changes the validation verdict: it logs a warning and sets the `diagnostics_zip_status` output.
