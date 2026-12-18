@@ -20,7 +20,7 @@ Use this checklist before enabling TrustBridge in a contributor workflow.
 `dist/index.js` is the bundle consumers run, so it must match `src/` on every release tag. Two things enforce this:
 
 - `.github/workflows/ci.yml` (`check` job) fails when `dist/` differs from a fresh `npm run build`.
-- `.github/workflows/refresh-dist.yml` is a manual `workflow_dispatch` job. It runs `npm ci`, `npm run build`, `npm run test:map-paths`, regenerates the manifest and runs `npm run verify:dist`, then commits `dist/` as `chore: refresh dist` when anything changed.
+- `.github/workflows/refresh-dist.yml` is a manual `workflow_dispatch` job. It runs `npm ci`, `npm run build`, `npm run test:map-paths`, `npm run map-paths:check`, regenerates the manifest and runs `npm run verify:dist`, then commits `dist/` as `chore: refresh dist` when anything changed.
 
 Before you tag, run these steps on the commit you plan to tag:
 
@@ -30,6 +30,7 @@ Before you tag, run these steps on the commit you plan to tag:
    npm ci
    npm run build
    npm run test:map-paths
+   npm run map-paths:check
    node scripts/generate-dist-manifest.js
    ```
 
@@ -43,6 +44,7 @@ Failure paths and what to do:
 
 - **CI reports `dist/ is out of date`**: run `npm run build` and commit the result. Do not hand-edit anything under `dist/`.
 - **`npm run test:map-paths` fails**: source-map entries point outside the repo or at missing sources. Fix the source paths and rebuild. Do not publish a bundle with a failing map check.
+- **`npm run map-paths:check` fails** (exit `1`, `Source-map path check failed`): a `dist/*.map` entry is absolute, a drive-letter path, a `file://` URL, contains a backslash or escapes the repo root, so it leaks build-host details. The CLI checks the committed `dist/` and also fails when no maps exist. Rebuild on Linux (or run `refresh-dist.yml`) and commit the result.
 - **`refresh-dist.yml` cannot push** (for example, branch protection rejects the bot): build locally, open a PR with only the `dist/` change, and tag after it merges.
 
 Once the tag is pushed, follow the build provenance and checksum steps in [RELEASE_CHECKLIST](RELEASE_CHECKLIST.md#verify-build-provenance).

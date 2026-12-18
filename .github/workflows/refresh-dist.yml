@@ -28,6 +28,9 @@ jobs:
       - name: Verify source-map quality
         run: npm run test:map-paths
 
+      - name: Check dist source-map paths
+        run: npm run map-paths:check
+
       - name: Refresh dist manifest
         run: node scripts/generate-dist-manifest.js
 

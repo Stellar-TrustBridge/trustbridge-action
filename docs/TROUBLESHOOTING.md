@@ -353,6 +353,10 @@ A bundle problem never changes the validation verdict: it logs a warning and set
 | `too_large` | Even the mandatory `manifest.json` and `inputs.json` do not fit. Raise `diagnostics_zip_max_bytes`. |
 | `write_failed` | The file could not be written (permissions, a file where a directory is needed, full disk). The warning names the cause; make the workspace path writable. |
 
+## SARIF schema validation output is truncated (Issue #1049)
+
+`validateAgainstJsonSchema` (`src/sarifSchema.ts`) returns at most `MAX_SARIF_SCHEMA_ERRORS` (50) violations so logs and job summaries stay bounded. When more exist, the last entry is `$: output truncated: more than 50 schema errors found; fix the first ones and re-run`. Exactly 50 errors return without the marker. Fix the listed errors and re-run to see the rest.
+
 ## SARIF upload failures
 
 Playbook for `github/codeql-action/upload-sarif` failures after TrustBridge

@@ -21,6 +21,8 @@
     "reason-codes:check": "node scripts/generate-reason-codes-doc.js --check",
     "verify:dist": "node scripts/verify-dist-manifest.js",
     "test:map-paths": "jest __tests__/map-paths.test.ts",
+    "map-paths:check": "node scripts/check-map-paths.js",
+    "preview:comment": "tsx scripts/preview-comment.ts",
     "prepare": "npm run build"
   },
   "repository": {
@@ -53,6 +55,7 @@
     "eslint": "^9.17.0",
     "jest": "^29.7.0",
     "ts-jest": "^29.2.5",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.0"
   }

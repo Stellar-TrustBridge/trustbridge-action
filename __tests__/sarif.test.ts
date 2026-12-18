@@ -319,3 +319,67 @@ describe('buildSarifDocument: home domain fixture (Issue #708)', () => {
     expect(parsed.runs[0].results.some((r) => r.ruleId === HOME_DOMAIN_RULE_ID)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1049 — validateAgainstJsonSchema error cap
+// ---------------------------------------------------------------------------
+import {
+  validateAgainstJsonSchema,
+  MAX_SARIF_SCHEMA_ERRORS,
+  SARIF_SCHEMA_TRUNCATION_MARKER,
+  type JsonSchema,
+} from '../src/sarifSchema';
+
+describe('validateAgainstJsonSchema error cap (Issue #1049)', () => {
+  const stringArray: JsonSchema = { type: 'array', items: { type: 'string' } };
+  const badItems = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
+
+  it('happy path: a valid document yields no errors', () => {
+    expect(validateAgainstJsonSchema(['a', 'b'], stringArray)).toEqual([]);
+  });
+
+  it('returns every error, without a marker, below the cap', () => {
+    const errors = validateAgainstJsonSchema(badItems(MAX_SARIF_SCHEMA_ERRORS - 1), stringArray);
+    expect(errors).toHaveLength(MAX_SARIF_SCHEMA_ERRORS - 1);
+    expect(errors).not.toContain(SARIF_SCHEMA_TRUNCATION_MARKER);
+  });
+
+  it('returns exactly the cap without a marker when there are exactly cap errors', () => {
+    const errors = validateAgainstJsonSchema(badItems(MAX_SARIF_SCHEMA_ERRORS), stringArray);
+    expect(errors).toHaveLength(MAX_SARIF_SCHEMA_ERRORS);
+    expect(errors).not.toContain(SARIF_SCHEMA_TRUNCATION_MARKER);
+    expect(errors[0]).toContain('$[0]');
+  });
+
+  it('truncates one-over-cap and far-over-cap documents to the cap with a trailing marker', () => {
+    for (const n of [MAX_SARIF_SCHEMA_ERRORS + 1, MAX_SARIF_SCHEMA_ERRORS * 20]) {
+      const errors = validateAgainstJsonSchema(badItems(n), stringArray);
+      expect(errors).toHaveLength(MAX_SARIF_SCHEMA_ERRORS);
+      expect(errors[errors.length - 1]).toBe(SARIF_SCHEMA_TRUNCATION_MARKER);
+      expect(SARIF_SCHEMA_TRUNCATION_MARKER).toContain(String(MAX_SARIF_SCHEMA_ERRORS));
+    }
+  });
+
+  it('handles deeply nested invalid values without a stack overflow', () => {
+    const depth = 300;
+    let schema: JsonSchema = { type: 'string' };
+    let value: unknown = 1;
+    for (let i = 0; i < depth; i++) {
+      schema = { type: 'object', properties: { n: schema } };
+      value = { n: value };
+    }
+    let errors: string[] = [];
+    expect(() => {
+      errors = validateAgainstJsonSchema(value, schema);
+    }).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('.n.n.n');
+  });
+
+  it('caps errors spread across deeply nested arrays', () => {
+    const schema: JsonSchema = { type: 'array', items: stringArray };
+    const errors = validateAgainstJsonSchema(Array.from({ length: 30 }, () => badItems(30)), schema);
+    expect(errors).toHaveLength(MAX_SARIF_SCHEMA_ERRORS);
+    expect(errors[errors.length - 1]).toBe(SARIF_SCHEMA_TRUNCATION_MARKER);
+  });
+});

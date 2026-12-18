@@ -56,6 +56,9 @@ export const ANNOTATION_SCHEMA_KEYWORDS = [
 /** Stop collecting after this many violations to bound work on huge payloads. */
 export const MAX_SARIF_SCHEMA_ERRORS = 50;
 
+/** Last entry of the result when more than {@link MAX_SARIF_SCHEMA_ERRORS} violations exist. */
+export const SARIF_SCHEMA_TRUNCATION_MARKER = `$: output truncated: more than ${MAX_SARIF_SCHEMA_ERRORS} schema errors found; fix the first ones and re-run`;
+
 export type JsonSchema = { [keyword: string]: unknown };
 
 let cachedSchema: JsonSchema | undefined;
@@ -165,7 +168,8 @@ function validateNode(
   at: string,
   ctx: ValidationContext,
 ): void {
-  if (ctx.errors.length >= MAX_SARIF_SCHEMA_ERRORS) return;
+  // Collect one past the cap so "exactly the cap" and "more than the cap" are distinguishable.
+  if (ctx.errors.length > MAX_SARIF_SCHEMA_ERRORS) return;
 
   // draft-04: `$ref` replaces every sibling keyword.
   if (typeof schema.$ref === 'string') {
@@ -275,10 +279,12 @@ function validateNode(
  *
  * @returns Human-readable violations such as
  *   `$.runs[0].tool.driver: missing required property "name"`; empty when valid.
- *   At most {@link MAX_SARIF_SCHEMA_ERRORS} entries are returned.
+ *   At most {@link MAX_SARIF_SCHEMA_ERRORS} entries are returned; when more
+ *   violations exist the last entry is {@link SARIF_SCHEMA_TRUNCATION_MARKER}.
  */
 export function validateAgainstJsonSchema(value: unknown, schema: JsonSchema): string[] {
   const ctx: ValidationContext = { root: schema, errors: [] };
   validateNode(value, schema, '$', ctx);
-  return ctx.errors.slice(0, MAX_SARIF_SCHEMA_ERRORS);
+  if (ctx.errors.length <= MAX_SARIF_SCHEMA_ERRORS) return ctx.errors;
+  return [...ctx.errors.slice(0, MAX_SARIF_SCHEMA_ERRORS - 1), SARIF_SCHEMA_TRUNCATION_MARKER];
 }

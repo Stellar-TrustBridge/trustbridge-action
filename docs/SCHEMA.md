@@ -192,6 +192,10 @@ required fields, and empty-string sentinels.
 
 ---
 
+### Webhook asset optional fields (Issue #1056)
+
+`WEBHOOK_ASSET_OPTIONAL_FIELDS` in `src/webhook.ts` must equal the asset `properties` of `schemas/webhook-payload.schema.json` minus its `required` list (currently `deprecated_reason_codes`). `__tests__/webhook-contract.test.ts` enforces this and checks that payload fixtures stay valid when each optional field is dropped.
+
 ## Webhook and reason-code versioning policy
 
 Two machine-readable contracts besides the input schema are consumed by Wave
