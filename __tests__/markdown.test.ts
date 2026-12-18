@@ -791,7 +791,7 @@ describe('checklist label keys golden (Issue #1054)', () => {
   });
 
   it('failure path: a renamed key is detected by the golden comparison', () => {
-    const renamed = [...G_KEYS];
+    const renamed: string[] = [...G_KEYS];
     renamed[0] = 'Fund wallet';
     expect(renamed).not.toEqual(golden['CHECKLIST_LABEL_KEYS']);
   });
