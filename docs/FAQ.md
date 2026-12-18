@@ -69,6 +69,10 @@ Send additional XLM to your address to bring the balance above the required thre
 
 ---
 
+## Authorized-to-maintain-liabilities trustlines (Issue #1058) {#authorized-to-maintain}
+
+`isTrustlineAuthorized` (`src/horizon.ts`) returns `false` only when Horizon reports `is_authorized: false`; an absent flag means the issuer does not require authorization, so the trustline counts as authorized. A trustline with `is_authorized: false` and `is_authorized_to_maintain_liabilities: true` is **not** authorized: the holder can keep existing offers but cannot receive new payments, so TrustBridge treats it as unauthorized (see `unauthorized_trustline_policy`). `getTrustlineLimit` returns the Horizon `limit` string, or `'0'` when the trustline, the limit, or a credit balance (for example liquidity-pool shares, which are never matched) is missing.
+
 ## Testing on testnet {#testing-on-testnet}
 
 **Symptom:** You want to test TrustBridge without using real XLM.

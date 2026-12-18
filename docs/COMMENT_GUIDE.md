@@ -389,6 +389,19 @@ Behaviour for edge inputs: a `NaN`, infinite or negative count renders as `0`, a
 2. Put the count first so the number always reads first; the helper inserts it already formatted.
 3. Check 0, 1 and a large value in `__tests__/i18n.test.ts` (the `FIXTURES` table) before merging. French and Portuguese treat `0` as singular, so expect `0 actif a échoué`.
 
+## Checklist label keys (Issue #1054)
+
+Downstream parsers read readiness from the onboarding checklist, so these keys are part of the comment contract. They are pinned by `__tests__/fixtures/checklist-label-keys.golden.json` and `__tests__/markdown.test.ts`; a change that is not reflected here **and** in [BREAKING_CHANGES.md](BREAKING_CHANGES.md#checklist-label-keys) fails CI.
+
+| Constant (`src/markdown.ts`) | Value |
+|------------------------------|-------|
+| `CHECKLIST_FUND_KEY` | `Fund account` |
+| `CHECKLIST_RESERVE_KEY` | `Verify XLM balance` |
+| `CHECKLIST_LABEL_KEYS` | `Fund account`, `Verify XLM balance` |
+| `CHECKLIST_TRUSTLINE_LABEL_PREFIX` | `Add ` |
+| `CHECKLIST_TRUSTLINE_LABEL_SUFFIX` | ` trustline` |
+| `CHECKLIST_TRUSTLINE_KEY` | `trustline` |
+
 ## Marker format stability
 
 Wave issues often carry comments from several bots, such as the Drips Wave

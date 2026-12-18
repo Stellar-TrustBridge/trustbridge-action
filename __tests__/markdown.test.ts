@@ -756,3 +756,61 @@ describe('table cell hardening (Issue #921)', () => {
     expect(table).toContain('| EURC | ✅ exists | `12.5000000` | `GCQT…KRR2` |');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1054 — checklist label keys golden contract
+// ---------------------------------------------------------------------------
+import * as fsGolden from 'fs';
+import * as pathGolden from 'path';
+import {
+  CHECKLIST_FUND_KEY as G_FUND,
+  CHECKLIST_RESERVE_KEY as G_RESERVE,
+  CHECKLIST_LABEL_KEYS as G_KEYS,
+  CHECKLIST_TRUSTLINE_LABEL_PREFIX as G_PREFIX,
+  CHECKLIST_TRUSTLINE_LABEL_SUFFIX as G_SUFFIX,
+  CHECKLIST_TRUSTLINE_KEY as G_TL_KEY,
+} from '../src/markdown';
+
+describe('checklist label keys golden (Issue #1054)', () => {
+  const rootDir = pathGolden.resolve(__dirname, '..');
+  const golden = JSON.parse(
+    fsGolden.readFileSync(pathGolden.join(__dirname, 'fixtures/checklist-label-keys.golden.json'), 'utf8'),
+  ) as Record<string, unknown>;
+  const guide = fsGolden.readFileSync(pathGolden.join(rootDir, 'docs/COMMENT_GUIDE.md'), 'utf8');
+  const breaking = fsGolden.readFileSync(pathGolden.join(rootDir, 'docs/BREAKING_CHANGES.md'), 'utf8');
+
+  it('runtime constants equal the golden fixture', () => {
+    expect({
+      CHECKLIST_FUND_KEY: G_FUND,
+      CHECKLIST_RESERVE_KEY: G_RESERVE,
+      CHECKLIST_LABEL_KEYS: [...G_KEYS],
+      CHECKLIST_TRUSTLINE_LABEL_PREFIX: G_PREFIX,
+      CHECKLIST_TRUSTLINE_LABEL_SUFFIX: G_SUFFIX,
+      CHECKLIST_TRUSTLINE_KEY: G_TL_KEY,
+    }).toEqual({ ...golden, _comment: undefined });
+  });
+
+  it('failure path: a renamed key is detected by the golden comparison', () => {
+    const renamed = [...G_KEYS];
+    renamed[0] = 'Fund wallet';
+    expect(renamed).not.toEqual(golden['CHECKLIST_LABEL_KEYS']);
+  });
+
+  it('failure path: every golden key is documented in COMMENT_GUIDE.md and BREAKING_CHANGES.md', () => {
+    const values = Object.entries(golden)
+      .filter(([k]) => k !== '_comment')
+      .flatMap(([, v]) => (Array.isArray(v) ? v : [v])) as string[];
+    expect(values.length).toBeGreaterThan(0);
+    for (const value of values) {
+      expect(guide).toContain(value);
+      expect(breaking).toContain(value);
+    }
+    expect(guide).toContain('Checklist label keys');
+    expect(breaking).toContain('## Checklist label keys');
+  });
+
+  it('the key set stays unique and non-empty', () => {
+    expect(new Set(G_KEYS).size).toBe(G_KEYS.length);
+    for (const k of G_KEYS) expect(k.trim()).not.toBe('');
+  });
+});

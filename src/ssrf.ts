@@ -73,7 +73,7 @@ const SSRF_BLOCKED_HOSTNAMES: ReadonlyArray<{ name: string; test: (host: string)
  * IPv4 CIDR blocklist evaluated against the canonical dotted-quad form.
  * Each entry is `[network, prefixLength, reason]`.
  */
-const SSRF_BLOCKED_IPV4_CIDRS: ReadonlyArray<[string, number, string]> = [
+export const SSRF_BLOCKED_IPV4_CIDRS: ReadonlyArray<[string, number, string]> = [
   ['0.0.0.0', 8, 'unspecified'],
   ['10.0.0.0', 8, 'private_10'],
   ['100.64.0.0', 10, 'carrier_grade_nat'],

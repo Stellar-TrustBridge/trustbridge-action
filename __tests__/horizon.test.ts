@@ -1945,3 +1945,61 @@ describe('retryAfterDelayMs (never retries before Retry-After)', () => {
     expect(retryAfterDelayMs(-1, 5000)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1058 — isTrustlineAuthorized / getTrustlineLimit
+// ---------------------------------------------------------------------------
+import { isTrustlineAuthorized, getTrustlineLimit } from '../src/horizon';
+
+describe('isTrustlineAuthorized / getTrustlineLimit (Issue #1058)', () => {
+  const ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+  const credit = (extra: Record<string, unknown> = {}) => ({
+    balance: '5.0000000',
+    asset_type: 'credit_alphanum4' as const,
+    asset_code: 'USDC',
+    asset_issuer: ISSUER,
+    buying_liabilities: '0.0000000',
+    selling_liabilities: '0.0000000',
+    ...extra,
+  });
+  const account = (balances: unknown[]) => ({ id: 'GXXX', balances }) as unknown as HorizonAccount;
+
+  describe('isTrustlineAuthorized', () => {
+    it('is authorized when is_authorized is true', () => {
+      expect(isTrustlineAuthorized(credit({ is_authorized: true }))).toBe(true);
+    });
+    it('is authorized when the flag is absent (issuer does not require authorization)', () => {
+      expect(isTrustlineAuthorized(credit())).toBe(true);
+    });
+    it('is NOT authorized when is_authorized is false', () => {
+      expect(isTrustlineAuthorized(credit({ is_authorized: false }))).toBe(false);
+    });
+    it('treats authorized-to-maintain-liabilities only (is_authorized false) as NOT authorized', () => {
+      expect(isTrustlineAuthorized(credit({ is_authorized: false, is_authorized_to_maintain_liabilities: true }))).toBe(false);
+    });
+    it('does not let the maintain flag alone change an authorized trustline', () => {
+      expect(isTrustlineAuthorized(credit({ is_authorized: true, is_authorized_to_maintain_liabilities: false }))).toBe(true);
+      expect(isTrustlineAuthorized(credit({ is_authorized_to_maintain_liabilities: true }))).toBe(true);
+    });
+  });
+
+  describe('getTrustlineLimit', () => {
+    it('returns the Horizon limit string', () => {
+      expect(getTrustlineLimit(account([credit({ limit: '1000.0000000' })]), 'USDC', ISSUER)).toBe('1000.0000000');
+    });
+    it('returns "0" when the limit is missing or empty', () => {
+      expect(getTrustlineLimit(account([credit()]), 'USDC', ISSUER)).toBe('0');
+      expect(getTrustlineLimit(account([credit({ limit: '' })]), 'USDC', ISSUER)).toBe('0');
+    });
+    it('returns "0" when the trustline is absent or the issuer differs', () => {
+      expect(getTrustlineLimit(account([]), 'USDC', ISSUER)).toBe('0');
+      expect(getTrustlineLimit(account([credit({ limit: '9' })]), 'USDC', 'GBOTHERISSUER')).toBe('0');
+    });
+    it('ignores liquidity-pool share balances and native balances', () => {
+      const pool = { asset_type: 'liquidity_pool_shares', liquidity_pool_id: 'abc', balance: '1.0', limit: '500.0000000' };
+      const native = { asset_type: 'native', balance: '10.0', buying_liabilities: '0', selling_liabilities: '0' };
+      expect(getTrustlineLimit(account([pool, native]), 'USDC', ISSUER)).toBe('0');
+      expect(getTrustlineLimit(account([pool, credit({ limit: '77.0000000' })]), 'USDC', ISSUER)).toBe('77.0000000');
+    });
+  });
+});

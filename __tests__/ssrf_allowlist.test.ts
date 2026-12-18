@@ -568,3 +568,69 @@ describe('Issue #702: stellar.toml fetch uses the same SSRF gate as horizon_url'
     expect(validateSSRFSafeUrl('https://192.168.10.5/.well-known/stellar.toml').valid).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1055 — SSRF_BLOCKED_RANGES golden
+// ---------------------------------------------------------------------------
+import * as fsSsrf from 'fs';
+import * as pathSsrf from 'path';
+import { SSRF_BLOCKED_RANGES, SSRF_BLOCKED_IPV4_CIDRS, isSSRFBlocked as isBlockedGolden } from '../src/ssrf';
+
+describe('SSRF blocked ranges golden (Issue #1055)', () => {
+  const golden = JSON.parse(
+    fsSsrf.readFileSync(pathSsrf.join(__dirname, 'fixtures/ssrf-blocked-ranges.golden.json'), 'utf8'),
+  ) as {
+    SSRF_BLOCKED_RANGES: Array<{ name: string; source: string; flags: string }>;
+    SSRF_BLOCKED_IPV4_CIDRS: Array<[string, number, string]>;
+  };
+  const architecture = fsSsrf.readFileSync(pathSsrf.join(__dirname, '../docs/ARCHITECTURE.md'), 'utf8');
+
+  it('the regex ranges equal the golden list exactly (order, source, flags)', () => {
+    const actual = SSRF_BLOCKED_RANGES.map((r) => ({ name: r.name, source: r.pattern.source.replace(/\\\//g, '/'), flags: r.pattern.flags }));
+    const expected = golden.SSRF_BLOCKED_RANGES.map((r) => ({ ...r, source: r.source.replace(/\\\//g, '/') }));
+    expect(actual).toEqual(expected);
+  });
+
+  it('the IPv4 CIDR table equals the golden list exactly', () => {
+    expect(SSRF_BLOCKED_IPV4_CIDRS.map((c) => [...c])).toEqual(golden.SSRF_BLOCKED_IPV4_CIDRS);
+  });
+
+  it.each([
+    ['loopback', '127.0.0.1'],
+    ['loopback v6', '::1'],
+    ['link-local / cloud metadata IP', '169.254.169.254'],
+    ['link-local v6', 'fe80::1'],
+    ['RFC1918 10/8', '10.1.2.3'],
+    ['RFC1918 172.16/12', '172.31.255.255'],
+    ['RFC1918 192.168/16', '192.168.0.1'],
+    ['CGNAT', '100.64.0.1'],
+    ['ULA', 'fd00::1'],
+    ['IPv4-mapped loopback', '::ffff:127.0.0.1'],
+    ['IPv4-mapped private', '::ffff:10.0.0.1'],
+    ['metadata hostname', 'metadata.google.internal'],
+    ['AWS metadata hostname', 'instance-data.ec2.internal'],
+  ])('blocks %s (%s)', (_name, host) => {
+    expect(isBlockedGolden(host).blocked).toBe(true);
+  });
+
+  it('failure path: public hosts are not blocked and neighbours of private ranges stay reachable', () => {
+    for (const host of ['8.8.8.8', '172.32.0.1', '100.128.0.1', 'horizon.stellar.org']) {
+      expect(isBlockedGolden(host).blocked).toBe(false);
+    }
+  });
+
+  it('failure path: dropping any golden range would change the pinned list', () => {
+    for (let i = 0; i < golden.SSRF_BLOCKED_RANGES.length; i++) {
+      const without = golden.SSRF_BLOCKED_RANGES.filter((_r, j) => j !== i).map((r) => r.name);
+      expect(without).not.toEqual(SSRF_BLOCKED_RANGES.map((r) => r.name));
+    }
+  });
+
+  it('every range class and CIDR is documented in docs/ARCHITECTURE.md', () => {
+    expect(architecture).toContain('### SSRF blocked ranges');
+    for (const [network, prefix] of golden.SSRF_BLOCKED_IPV4_CIDRS) expect(architecture).toContain(`${network}/${prefix}`);
+    for (const host of ['metadata.google.internal', 'instance-data.ec2.internal', '169.254.169.254', 'fc00::/7', 'fe80::/10', '::ffff:']) {
+      expect(architecture).toContain(host);
+    }
+  });
+});
