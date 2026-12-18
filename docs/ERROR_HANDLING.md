@@ -80,6 +80,12 @@ code here will fail the build.
 
 ---
 
+## Structured log wrappers (Issue #1047)
+
+`logInfo`, `logWarning` and `logError` (`src/logger.ts`) always emit `reason_code` and `check` (falling back to `unknown` when blank), add `correlation_id` once `setLogCorrelationId` has been called (cleared by passing `undefined` or a blank string), and redact addresses and secrets in the message and context.
+
+---
+
 ## Input validation errors
 
 ### Invalid Stellar address

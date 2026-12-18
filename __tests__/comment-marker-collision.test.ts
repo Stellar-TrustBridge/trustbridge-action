@@ -233,3 +233,42 @@ describe('marker format stability (#900)', () => {
     expect(guide).toContain(TRUSTBRIDGE_FOOTER);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1046 — isBotCommentAuthor
+// ---------------------------------------------------------------------------
+import { isBotCommentAuthor } from '../src/comment';
+
+describe('isBotCommentAuthor (Issue #1046)', () => {
+  const payload = (user: unknown) => ({ comment: { user } });
+
+  it('treats github-actions[bot] and other [bot] apps (any case) as bots', () => {
+    expect(isBotCommentAuthor(payload({ login: 'github-actions[bot]', type: 'Bot' }))).toBe(true);
+    expect(isBotCommentAuthor(payload({ login: 'dependabot[bot]' }))).toBe(true);
+    expect(isBotCommentAuthor(payload({ login: 'Renovate[BOT]' }))).toBe(true);
+  });
+
+  it('treats type: Bot as a bot even when the login differs (GitHub App slug)', () => {
+    expect(isBotCommentAuthor(payload({ login: 'my-custom-app', type: 'Bot' }))).toBe(true);
+  });
+
+  it('does not treat humans as bots, including logins merely ending in "bot"', () => {
+    expect(isBotCommentAuthor(payload({ login: 'alice', type: 'User' }))).toBe(false);
+    expect(isBotCommentAuthor(payload({ login: 'robobot', type: 'User' }))).toBe(false);
+    expect(isBotCommentAuthor(payload({ login: 'bot', type: 'User' }))).toBe(false);
+  });
+
+  it('does not treat spoofed lookalikes as bots ("[bot]" not at the end, or inside the name)', () => {
+    expect(isBotCommentAuthor(payload({ login: '[bot]alice', type: 'User' }))).toBe(false);
+    expect(isBotCommentAuthor(payload({ login: 'github-actions[bot]x', type: 'User' }))).toBe(false);
+    expect(isBotCommentAuthor(payload({ login: 'github-actions bot', type: 'User' }))).toBe(false);
+  });
+
+  it('returns false for missing user, missing comment, empty login and non-object payloads', () => {
+    expect(isBotCommentAuthor({ comment: {} })).toBe(false);
+    expect(isBotCommentAuthor({})).toBe(false);
+    expect(isBotCommentAuthor(payload({ login: '' }))).toBe(false);
+    expect(isBotCommentAuthor(payload(null))).toBe(false);
+    for (const p of [null, undefined, 'str', 42]) expect(isBotCommentAuthor(p)).toBe(false);
+  });
+});

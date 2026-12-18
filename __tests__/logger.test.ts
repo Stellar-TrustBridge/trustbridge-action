@@ -1134,3 +1134,86 @@ describe('emitJsonlLogLine (Issue #980)', () => {
     expect(call).not.toContain(VALID_G_ADDRESS);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1047 — logInfo / logWarning / logError wrappers and correlation id
+// ---------------------------------------------------------------------------
+import {
+  logInfo,
+  logWarning,
+  logError,
+  setLogCorrelationId,
+  getLogCorrelationId,
+  withStructuredFields,
+  STRUCTURED_FIELD_KEYS,
+  DEFAULT_REASON_CODE,
+  DEFAULT_CHECK_LABEL,
+  CORRELATION_ID_LOG_KEY,
+} from '../src/logger';
+
+describe('log wrappers (Issue #1047)', () => {
+  const G = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+  let info: jest.SpyInstance;
+  let warning: jest.SpyInstance;
+  let error: jest.SpyInstance;
+  const parse = (spy: jest.SpyInstance): Record<string, unknown> => {
+    const line = String(spy.mock.calls[0][0]);
+    return JSON.parse(line.slice(line.indexOf('{'))) as Record<string, unknown>;
+  };
+
+  beforeEach(() => {
+    setLogCorrelationId(undefined);
+    info = jest.spyOn(core, 'info').mockImplementation(() => undefined);
+    warning = jest.spyOn(core, 'warning').mockImplementation(() => undefined);
+    error = jest.spyOn(core, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    setLogCorrelationId(undefined);
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    ['logInfo', logInfo, () => info],
+    ['logWarning', logWarning, () => warning],
+    ['logError', logError, () => error],
+  ] as const)('%s routes to the matching core sink with default structured fields', (_n, fn, spy) => {
+    fn('hello', {});
+    expect(spy()).toHaveBeenCalledTimes(1);
+    const ctx = parse(spy());
+    for (const key of STRUCTURED_FIELD_KEYS) expect(ctx).toHaveProperty(key);
+    expect(ctx.reason_code).toBe(DEFAULT_REASON_CODE);
+    expect(ctx.check).toBe(DEFAULT_CHECK_LABEL);
+    expect(ctx).not.toHaveProperty(CORRELATION_ID_LOG_KEY);
+  });
+
+  it('keeps caller-supplied reason_code/check and falls back for blank values', () => {
+    logInfo('x', { reason_code: ' TRUSTLINE_MISSING ', check: 'trustline' });
+    expect(parse(info)).toMatchObject({ reason_code: 'TRUSTLINE_MISSING', check: 'trustline' });
+    expect(withStructuredFields({ reason_code: '   ', check: undefined })).toMatchObject({ reason_code: DEFAULT_REASON_CODE, check: DEFAULT_CHECK_LABEL });
+  });
+
+  it('carries the correlation id once set and drops it when unset (blank counts as unset)', () => {
+    setLogCorrelationId('  tb-3f9c1a7e5b2d4c60 ');
+    expect(getLogCorrelationId()).toBe('tb-3f9c1a7e5b2d4c60');
+    logWarning('w');
+    expect(parse(warning)[CORRELATION_ID_LOG_KEY]).toBe('tb-3f9c1a7e5b2d4c60');
+
+    setLogCorrelationId('   ');
+    expect(getLogCorrelationId()).toBeUndefined();
+    logError('e');
+    expect(parse(error)).not.toHaveProperty(CORRELATION_ID_LOG_KEY);
+  });
+
+  it('does not overwrite an explicit correlation_id supplied by the caller', () => {
+    setLogCorrelationId('tb-global');
+    logInfo('x', { correlation_id: 'tb-explicit' });
+    expect(parse(info)[CORRELATION_ID_LOG_KEY]).toBe('tb-explicit');
+  });
+
+  it('redacts addresses and secrets in both the message and the context', () => {
+    logError(`failed for ${G}`, { stellarAddress: G, token: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' });
+    const line = String(error.mock.calls[0][0]);
+    expect(line).not.toContain(G);
+    expect(line).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+  });
+});
