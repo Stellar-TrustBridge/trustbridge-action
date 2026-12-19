@@ -52,6 +52,15 @@ All commands must pass before opening a PR. CI runs the same pipeline (see `.git
 
 ---
 
+### Previewing comment copy offline
+
+```bash
+npm run preview:comment -- fixtures/account-funded.json            # print to stdout
+npm run preview:comment -- fixtures/account-low-balance.json out.md # write to a file
+```
+
+Renders the sticky comment from a recorded account fixture in `fixtures/` with **no network access** (any `fetch` call throws). `INPUT_ASSET_CODE`, `INPUT_ASSET_ISSUER`, `INPUT_MIN_XLM_RESERVE` and `INPUT_HORIZON_URL` override the defaults. It exits `1` with a message for a missing fixture, invalid JSON, or a fixture that is not a JSON object.
+
 ## Project conventions
 
 ### TypeScript

@@ -23,6 +23,7 @@ import {
   WEBHOOK_CHECK_REQUIRED_FIELDS,
   WEBHOOK_PAYLOAD_OPTIONAL_FIELDS,
   WEBHOOK_ASSET_REQUIRED_FIELDS,
+  WEBHOOK_ASSET_OPTIONAL_FIELDS,
   WEBHOOK_ASSET_REASON_CODES,
   WEBHOOK_MAX_ASSETS,
   WEBHOOK_REPOSITORY_PATTERN,
@@ -582,3 +583,73 @@ describe('deliverWebhook fails closed on schema violations', () => {
     expect(result.sent).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1056 — WEBHOOK_ASSET_OPTIONAL_FIELDS parity with the schema
+// ---------------------------------------------------------------------------
+describe('WEBHOOK_ASSET_OPTIONAL_FIELDS parity with the schema (Issue #1056)', () => {
+  type AssetSchema = { required: string[]; properties: Record<string, unknown> };
+  const assetSchema = (): AssetSchema =>
+    ((schema['properties'] as Record<string, any>)['assets']['items']) as AssetSchema;
+  const optionalFromSchema = (): string[] =>
+    Object.keys(assetSchema().properties).filter((k) => !assetSchema().required.includes(k));
+
+  it('equals the schema asset properties minus its required list', () => {
+    expect([...WEBHOOK_ASSET_OPTIONAL_FIELDS]).toEqual(optionalFromSchema());
+  });
+
+  it('required and optional fields are disjoint and together cover every schema property', () => {
+    const all = [...WEBHOOK_ASSET_REQUIRED_FIELDS, ...WEBHOOK_ASSET_OPTIONAL_FIELDS].sort();
+    expect(all).toEqual(Object.keys(assetSchema().properties).sort());
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it('failure path: a drifted constant is detected by the parity comparison', () => {
+    const drifted = [...WEBHOOK_ASSET_OPTIONAL_FIELDS, 'new_field'];
+    expect(drifted).not.toEqual(optionalFromSchema());
+    expect(WEBHOOK_ASSET_OPTIONAL_FIELDS.filter((f) => assetSchema().required.includes(f))).toEqual([]);
+  });
+
+  describe.each(goldenExamplePaths())('fixture %s', (_name, fixturePath) => {
+    const withAsset = (): Record<string, any> => {
+      const payload = JSON.parse(fs.readFileSync(fixturePath, 'utf8')) as Record<string, any>;
+      const first = payload['assets']?.[0];
+      if (first) for (const f of WEBHOOK_ASSET_OPTIONAL_FIELDS) first[f] ??= ['SUCCESS'];
+      return payload;
+    };
+
+    it('validates (Ajv and runtime) when each optional asset field is dropped', () => {
+      const base = withAsset();
+      if (!base['assets']?.length) return; // fixture without assets: nothing to drop
+      for (const field of WEBHOOK_ASSET_OPTIONAL_FIELDS) {
+        const payload = JSON.parse(JSON.stringify(base)) as Record<string, any>;
+        for (const asset of payload['assets']) delete asset[field];
+        expect(validateWithAjv(payload)).toBe(true);
+        expect(validateWebhookPayload(payload)).toEqual([]);
+      }
+    });
+
+    it('failure path: dropping any required asset field is rejected by both validators', () => {
+      const base = withAsset();
+      if (!base['assets']?.length) return;
+      for (const field of WEBHOOK_ASSET_REQUIRED_FIELDS) {
+        const payload = JSON.parse(JSON.stringify(base)) as Record<string, any>;
+        delete payload['assets'][0][field];
+        expect(validateWithAjv(payload)).toBe(false);
+        expect(validateWebhookPayload(payload).length).toBeGreaterThan(0);
+      }
+    });
+
+    it('failure path: an unknown asset field is rejected by both validators', () => {
+      const base = withAsset();
+      if (!base['assets']?.length) return;
+      base['assets'][0]['not_a_field'] = true;
+      expect(validateWithAjv(base)).toBe(false);
+      expect(validateWebhookPayload(base).length).toBeGreaterThan(0);
+    });
+  });
+});
+
+function goldenExamplePaths(): Array<[string, string]> {
+  return GOLDEN_EXAMPLE_PATHS.map((p) => [path.basename(p), p]);
+}
