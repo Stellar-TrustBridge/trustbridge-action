@@ -443,3 +443,17 @@ and an entry in `docs/BREAKING_CHANGES.md`, and the old string must stay in
 `TRUSTBRIDGE_IDENTITY_LINES`. `__tests__/comment-marker-collision.test.ts`
 fixes the strings and runs sticky lookup (GraphQL and the REST fallback)
 against an issue shared with several foreign bots.
+
+---
+
+## Single-line sanitization in comment tables (`singleLineText`, Issue #1096)
+
+Before any dynamic field enters a Markdown comment table (`src/markdown.ts`,
+`src/comment.ts`), `singleLineText()` trims surrounding whitespace and collapses
+any `CR` (`\r`), `LF` (`\n`), or `CRLF` (`\r\n`) runs together with adjacent
+spaces/tabs into a single space so untrusted or multi-line values cannot split a
+table row. `null`, `undefined`, and whitespace-only strings normalize to `""`
+(which `tableCellText()` renders as `_unknown_`), numeric and boolean values
+such as `0` and `false` are preserved via `String(value)`, and already-escaped
+pipes (`\|`) are left intact without double-escaping. Verified in
+`__tests__/markdown.test.ts`.

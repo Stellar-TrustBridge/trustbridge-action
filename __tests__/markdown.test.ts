@@ -7,6 +7,7 @@ import {
   buildAssetChecklist,
   extractChecklistState,
   CHECKLIST_TRUSTLINE_KEY,
+  singleLineText,
   tableCellText,
   inlineCodeCell,
   EMPTY_TABLE_CELL_PLACEHOLDER,
@@ -812,5 +813,60 @@ describe('checklist label keys golden (Issue #1054)', () => {
   it('the key set stays unique and non-empty', () => {
     expect(new Set(G_KEYS).size).toBe(G_KEYS.length);
     for (const k of G_KEYS) expect(k.trim()).not.toBe('');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #1096 — singleLineText newline collapsing in comment tables
+// ---------------------------------------------------------------------------
+describe('singleLineText (Issue #1096)', () => {
+  it('happy path: collapses LF, CR, CRLF, and repeated newline runs with surrounding whitespace to single spaces', () => {
+    expect(singleLineText('line1\nline2')).toBe('line1 line2');
+    expect(singleLineText('line1\r\nline2\r\nline3')).toBe('line1 line2 line3');
+    expect(singleLineText('line1\rline2')).toBe('line1 line2');
+    expect(singleLineText('  first  \r\n\t  second \n\n  third  ')).toBe('first second third');
+    expect(singleLineText('\r\n  leading and trailing  \n\r')).toBe('leading and trailing');
+  });
+
+  it('returns empty string for null, undefined, empty string, and whitespace/newline-only input', () => {
+    expect(singleLineText(undefined)).toBe('');
+    expect(singleLineText(null)).toBe('');
+    expect(singleLineText('')).toBe('');
+    expect(singleLineText('   \t\r\n\n  ')).toBe('');
+  });
+
+  it('stringifies numeric and boolean primitives without dropping falsy values like 0 or false', () => {
+    expect(singleLineText(0)).toBe('0');
+    expect(singleLineText(42)).toBe('42');
+    expect(singleLineText(1.5)).toBe('1.5');
+    expect(singleLineText(-0.25)).toBe('-0.25');
+    expect(singleLineText(false)).toBe('false');
+    expect(singleLineText(true)).toBe('true');
+  });
+
+  it('preserves already-escaped pipes without double-escaping when collapsing newlines', () => {
+    expect(singleLineText('USDC \\| XLM\r\nready')).toBe('USDC \\| XLM ready');
+    expect(singleLineText('raw | pipe\nnext')).toBe('raw | pipe next');
+  });
+
+  it('prevents embedded CRLF/LF payloads from splitting comment table rows in tableCellText and buildAssetTrustlineTable', () => {
+    expect(tableCellText('row1\r\n| injected | col |\nend')).toBe('row1 \\| injected \\| col \\| end');
+    expect(tableCellText(undefined)).toBe(EMPTY_TABLE_CELL_PLACEHOLDER);
+    expect(tableCellText('\r\n\t ')).toBe(EMPTY_TABLE_CELL_PLACEHOLDER);
+
+    const table = buildAssetTrustlineTable([
+      {
+        assetCode: 'US\r\nDC',
+        assetIssuer: 'GCQTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKRR2\r\nINJECT',
+        trustlineExists: true,
+        balance: '10.0\n20.0',
+      },
+    ]);
+    const dataRows = table
+      .split('\n')
+      .filter((line) => line.startsWith('| ') && !line.startsWith('| Asset ') && !line.startsWith('| ---'));
+    expect(dataRows).toHaveLength(1);
+    expect(dataRows[0]).toContain('US DC');
+    expect(dataRows[0]).toContain('`10.0 20.0`');
   });
 });
