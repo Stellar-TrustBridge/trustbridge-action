@@ -468,6 +468,13 @@ export function guardJobSummaryMarkdown(
  * Minimal report shape consumed by the Job Summary renderer. Kept structural
  * so metrics.ts can use this helper without creating a runtime import cycle.
  */
+export interface JobSummaryLedgerFreshness {
+  status: 'ok' | 'stale' | 'unknown';
+  lagSeconds: number | null;
+  latestLedger: number | null;
+  message: string;
+}
+
 export interface JobSummaryReportLike {
   latencyMs: number | null;
   failureCodes: number[];
@@ -476,6 +483,8 @@ export interface JobSummaryReportLike {
   jsonArtifact: string;
   /** Job-level outcome (Issue #899), rendered as its own row when present. */
   jobOutcome?: string;
+  /** Ledger freshness check outcome (Issue #1078), rendered when enabled. */
+  ledgerFreshness?: JobSummaryLedgerFreshness;
 }
 
 /**
@@ -502,6 +511,18 @@ function formatJobSummaryMarkdownRaw(
     throw new Error('summary: Job Summary failureCodes must be an array');
   }
 
+  const freshnessRow = report.ledgerFreshness
+    ? [
+        `| Ledger freshness | ${report.ledgerFreshness.status}` +
+          (report.ledgerFreshness.lagSeconds !== null
+            ? ` (lag: ${report.ledgerFreshness.lagSeconds.toFixed(1)}s`
+            : ' (lag: _unknown_') +
+          (report.ledgerFreshness.latestLedger !== null
+            ? `, ledger #${report.ledgerFreshness.latestLedger})`
+            : ')') +
+          ' |',
+      ]
+    : [];
   const overview = [
     '## TrustBridge Metrics',
     '',
@@ -511,6 +532,7 @@ function formatJobSummaryMarkdownRaw(
     `| Total errors | ${report.totalErrors} |`,
     `| Average latency | ${report.latencyMs === null ? '_none recorded_' : `${report.latencyMs.toFixed(1)} ms`} |`,
     ...(report.jobOutcome ? [`| Job outcome | ${report.jobOutcome} |`] : []),
+    ...freshnessRow,
   ];
   const failureCodes = report.failureCodes.length > 0
     ? [`| Failure codes | ${report.failureCodes.map((code) => `HTTP ${code}`).join(', ')} |`]

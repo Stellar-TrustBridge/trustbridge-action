@@ -10,6 +10,7 @@ import * as path from 'path';
 import {
   CheckConfig,
   HomeDomainCheckMode,
+  LedgerFreshnessCheckResult,
   horizonFailureResult,
   parseMinXlmReserve,
   runAccountChecks,
@@ -19,6 +20,7 @@ import {
   rateBudgetExhaustedResult,
   ValidationResult,
 } from './checks';
+import { checkLedgerFreshness } from './freshness';
 import {
   callFriendbot,
   fetchAccount,
@@ -717,6 +719,9 @@ export async function run(): Promise<void> {
   const projectStatusFail = core.getInput('project_status_fail') || '';
   const projectToken = core.getInput('project_token') || '';
   const reportOutputPath = core.getInput('report_output_path') || '';
+  const checkLedgerFreshnessEnabled = parseBooleanInput(core.getInput('check_ledger_freshness'), false);
+  const maxLedgerLagSeconds = parseNumberInput(core.getInput('max_ledger_lag_seconds'), 60, { min: 1 });
+  const ledgerFreshnessFailOnStale = parseBooleanInput(core.getInput('ledger_freshness_fail_on_stale'), false);
 
   // Create RateBudgetTracker if horizon_max_requests > 0
   const rateBudgetTracker = horizonMaxRequests > 0 ? new RateBudgetTracker(horizonMaxRequests) : undefined;
@@ -840,7 +845,50 @@ export async function run(): Promise<void> {
     stellarTomlFetchEnabled,
     stellarTomlCacheTtlMs,
     stellarTomlHashPin: stellarTomlHashPin || undefined,
+    checkLedgerFreshness: checkLedgerFreshnessEnabled,
+    ledgerFreshnessFailOnStale,
   };
+
+  // Issue #107 / #1078: probe Horizon root once per run when enabled so stale
+  // or unreadable Horizon mirrors warn or hard-fail before account checks.
+  let ledgerFreshnessResult: LedgerFreshnessCheckResult | undefined;
+  if (checkLedgerFreshnessEnabled) {
+    const freshnessCheck = await checkLedgerFreshness(horizonUrl, {
+      maxLagSeconds: maxLedgerLagSeconds,
+      timeoutMs: horizonTimeoutMs,
+    });
+    const blocksValid = !freshnessCheck.fresh && ledgerFreshnessFailOnStale;
+    ledgerFreshnessResult = {
+      fresh: freshnessCheck.fresh,
+      status: freshnessCheck.status,
+      lagSeconds: freshnessCheck.lagSeconds,
+      latestLedger: freshnessCheck.latestLedger,
+      message: freshnessCheck.message,
+      blocksValid,
+    };
+
+    if (!freshnessCheck.fresh) {
+      core.warning(freshnessCheck.message);
+      if (blocksValid) {
+        const failedChecksJson = JSON.stringify([
+          { label: 'Ledger freshness', passed: false, detail: freshnessCheck.message },
+        ]);
+        validateActionOutput('checks_json', failedChecksJson);
+        core.setOutput('ready', 'false');
+        core.setOutput('reason_code', 'HORIZON_ERROR');
+        core.setOutput('checks_json', failedChecksJson);
+        globalMetrics.recordJobOutcome('fail');
+        await writeJobSummary({
+          ...globalMetrics.buildJobSummary(globalHorizonHistogram),
+          ledgerFreshness: ledgerFreshnessResult,
+        });
+        core.setFailed(`Ledger freshness gate failed: ${freshnessCheck.message}`);
+        return;
+      }
+    } else {
+      core.info(freshnessCheck.message);
+    }
+  }
 
   core.info(`Checking Stellar account ${stellarAddress} via ${horizonUrl}`);
 
@@ -1108,6 +1156,10 @@ export async function run(): Promise<void> {
     } else {
       core.info(`posting_mode is "${postingMode}" — skipping batch comment post (outputs still set).`);
     }
+  }
+
+  if (ledgerFreshnessResult) {
+    result.ledgerFreshnessResult = ledgerFreshnessResult;
   }
 
   const commentBody = formatCommentBody(result, {
@@ -1414,7 +1466,10 @@ export async function run(): Promise<void> {
   // before the Job Summary so they land in the metrics JSON artifact.
   globalMetrics.recordJobOutcome(result.valid ? 'pass' : 'fail', listSkippedCheckKinds(result));
 
-  await writeJobSummary(globalMetrics.buildJobSummary(globalHorizonHistogram));
+  await writeJobSummary({
+    ...globalMetrics.buildJobSummary(globalHorizonHistogram),
+    ...(ledgerFreshnessResult ? { ledgerFreshness: ledgerFreshnessResult } : {}),
+  });
 
   if (result.valid) {
     core.info('All TrustBridge checks passed.');

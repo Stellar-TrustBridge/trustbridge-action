@@ -12,7 +12,7 @@
 import * as core from '@actions/core';
 import * as crypto from 'crypto';
 import { validateContractAddress } from './validation';
-import { formatJobSummaryMarkdown } from './summary';
+import { formatJobSummaryMarkdown, type JobSummaryLedgerFreshness } from './summary';
 import { parseBooleanInput } from './inputs';
 
 export interface MetricPoint {
@@ -720,6 +720,8 @@ export interface JobSummaryReport {
    * `undefined` when none was recorded yet.
    */
   jobOutcome?: JobOutcome;
+  /** Ledger freshness check outcome (Issue #1078), rendered in the Job Summary when enabled. */
+  ledgerFreshness?: JobSummaryLedgerFreshness;
 }
 
 /**

@@ -1724,17 +1724,19 @@ with:
   ledger_freshness_fail_on_stale: false # false = warn only (default)
 ```
 
-When `ledger_freshness_fail_on_stale: true` is set, a stale node causes the
-action to hard-fail before running any account checks.
+When `ledger_freshness_fail_on_stale: true` is set, a stale or unreadable
+Horizon node causes the action to hard-fail before running any account checks.
 
-The guard fetches `GET <horizon_url>/` and reads
-`history_latest_ledger_closed_at`. If the value is missing or unparseable,
-the guard emits a warning and proceeds (fail-open) — a Horizon outage won't
-cause a silent false-pass.
+The guard fetches `GET <horizon_url>/` once per run and reads
+`history_latest_ledger_closed_at`. Missing or unparseable timestamps, fetch
+failures, and excessive clock skew fail closed (`status: "unknown"`,
+`fresh: false`) and emit a warning (or hard-fail when
+`ledger_freshness_fail_on_stale: true`).
 
 Freshness lag and latest ledger sequence are recorded as metrics
-(`freshness_lag_seconds`, `freshness_latest_ledger`) and visible in the
-`debug_mode: true` metrics JSON artifact.
+(`freshness_lag_seconds`, `freshness_latest_ledger`), surfaced in the issue
+comment freshness banner, and included in the GitHub Actions Job Summary
+overview table (Issue #1078).
 
 ---
 
