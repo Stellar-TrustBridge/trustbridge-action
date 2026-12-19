@@ -3,7 +3,15 @@ import * as os from 'os';
 import * as path from 'path';
 import * as core from '@actions/core';
 import { ValidationResult } from '../src/checks';
-import { toActionOutputs, setValidationOutputs, writeValidationJson } from '../src/outputs';
+import {
+  toActionOutputs,
+  setValidationOutputs,
+  writeValidationJson,
+  validateValidationArtifact,
+  resolveValidationJsonPath,
+  VALIDATION_ARTIFACT_SCHEMA,
+  ActionOutputSchemaError,
+} from '../src/outputs';
 import { generateBadgeETag } from '../src/badge';
 
 jest.mock('@actions/core');
@@ -919,6 +927,7 @@ describe('setValidationOutputs ↔ action.yml output parity (Issue #550)', () =>
       conflict_report: '',
       diagnostics_zip_path: '',
       diagnostics_zip_status: 'disabled',
+      validation_json_path: '',
       has_conflicts: 'false',
       network_passphrase_mismatch: 'false',
       expected_network_passphrase: '',
@@ -985,5 +994,82 @@ describe('setValidationOutputs ↔ action.yml output parity (Issue #550)', () =>
     for (const [, value] of mockSetOutput.mock.calls) {
       expect(typeof value).toBe('string');
     }
+  });
+});
+
+describe('writeValidationJson and ValidationArtifact schema (Issue #1082)', () => {
+  const ADDR = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+  const ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+  let workspace: string;
+
+  beforeEach(() => {
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-val-json-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  it('happy path: writes a schema-valid validation JSON file inside the workspace', () => {
+    const artifact = writeValidationJson({
+      result,
+      stellarAddress: ADDR,
+      assetCode: 'USDC',
+      assetIssuer: ISSUER,
+      horizonUrl: 'https://horizon.stellar.org',
+      outputPath: 'artifacts/validation.json',
+      workspaceRoot: workspace,
+    });
+
+    const outPath = path.join(workspace, 'artifacts', 'validation.json');
+    expect(fs.existsSync(outPath)).toBe(true);
+    const parsed = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    expect(() => validateValidationArtifact(parsed)).not.toThrow();
+    expect(artifact.readiness.ready).toBe(true);
+    expect(parsed.address).toBe(ADDR);
+  });
+
+  it('keeps VALIDATION_ARTIFACT_SCHEMA in sync with schemas/validation-artifact.schema.json', () => {
+    const published = JSON.parse(
+      fs.readFileSync(path.join(__dirname, '..', 'schemas', 'validation-artifact.schema.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(published.required).toEqual(VALIDATION_ARTIFACT_SCHEMA.required);
+    expect(published.additionalProperties).toBe(false);
+    expect(Object.keys(published.properties as Record<string, unknown>).sort()).toEqual(
+      Object.keys(VALIDATION_ARTIFACT_SCHEMA.properties as Record<string, unknown>).sort(),
+    );
+  });
+
+  it('failure path: rejects empty, NUL-byte, and path-traversal validation_json_path values', () => {
+    expect(() => resolveValidationJsonPath('   ', workspace)).toThrow(/must not be empty/);
+    expect(() => resolveValidationJsonPath('bad\0.json', workspace)).toThrow(/NUL/);
+    expect(() => resolveValidationJsonPath('../escape.json', workspace)).toThrow(/inside the workspace/);
+    expect(() => resolveValidationJsonPath('.', workspace)).toThrow(/inside the workspace/);
+    expect(() =>
+      writeValidationJson({
+        result,
+        stellarAddress: ADDR,
+        assetCode: 'USDC',
+        assetIssuer: ISSUER,
+        outputPath: '../../escape.json',
+        workspaceRoot: workspace,
+      }),
+    ).toThrow(/inside the workspace/);
+  });
+
+  it('failure path: validateValidationArtifact throws ActionOutputSchemaError on missing fields or forbidden keys', () => {
+    expect(() => validateValidationArtifact({ schemaVersion: '1.0.0' })).toThrow(ActionOutputSchemaError);
+    expect(() =>
+      validateValidationArtifact({
+        schemaVersion: '1.0.0',
+        timestamp: '2026-01-01T00:00:00Z',
+        address: ADDR,
+        asset: { code: 'USDC', issuer: ISSUER },
+        readiness: { ready: true, totalChecks: 0, passedChecks: 0, failedChecks: 0, failedLabels: [] },
+        checks: [],
+        balances: { xlm: '5' },
+        github_token: 'ghp_leaked',
+      }),
+    ).toThrow(ActionOutputSchemaError);
   });
 });

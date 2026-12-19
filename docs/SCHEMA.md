@@ -528,3 +528,9 @@ npx jest __tests__/sarif-fingerprint.test.ts
 | anything else | `TB000` (generic fallback) |
 
 `writeSarifFile` validates the document against the SARIF 2.1.0 schema before writing. An invalid document throws `SarifValidationError` (its `violations` array lists each JSON-path problem) and no file is created. A path outside the workspace throws an `Error` mentioning that it must resolve inside the workspace.
+
+---
+
+## Validation JSON artifact (`schemas/validation-artifact.schema.json`, Issue #1082)
+
+When `write_validation_json: true` is set, `run()` calls `writeValidationJson()` (`src/outputs.ts`) after checks complete, validates the `ValidationArtifact` payload against [`schemas/validation-artifact.schema.json`](../schemas/validation-artifact.schema.json) (`additionalProperties: false`, never including `github_token` or auth headers), writes it to `validation_json_path` inside `GITHUB_WORKSPACE`, and exposes the resolved path via the `validation_json_path` action output (empty string when disabled or on write failure). Path-traversal attempts outside the workspace or empty paths fail with an actionable error without writing to disk. Tests: `__tests__/outputs.test.ts`, `__tests__/index-validation-json.test.ts`.

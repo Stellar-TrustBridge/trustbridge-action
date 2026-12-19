@@ -1132,6 +1132,10 @@ outputs:
       Outcome of the optional diagnostics bundle: written, unchanged, disabled,
       invalid_path, invalid_max_bytes, too_large, or write_failed. See
       docs/TROUBLESHOOTING.md#diagnostics-bundle.
+  validation_json_path:
+    description: >-
+      Absolute path to the schema-validated validation JSON artifact when
+      write_validation_json is true, empty otherwise (Issue #1082).
 
 runs:
   using: "node20"

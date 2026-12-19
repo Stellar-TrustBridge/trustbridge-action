@@ -78,6 +78,8 @@ import {
 import {
   setValidationOutputs,
   validateActionOutput,
+  writeValidationJson,
+  resolveValidationJsonPath,
   AssetTrustlineStatus,
   truncateJsonArray,
   resolveOutputTransport,
@@ -717,6 +719,8 @@ export async function run(): Promise<void> {
   const projectStatusFail = core.getInput('project_status_fail') || '';
   const projectToken = core.getInput('project_token') || '';
   const reportOutputPath = core.getInput('report_output_path') || '';
+  const writeValidationJsonEnabled = parseBooleanInput(core.getInput('write_validation_json'), false);
+  const validationJsonPathInput = core.getInput('validation_json_path') || 'validation.json';
 
   // Create RateBudgetTracker if horizon_max_requests > 0
   const rateBudgetTracker = horizonMaxRequests > 0 ? new RateBudgetTracker(horizonMaxRequests) : undefined;
@@ -1213,6 +1217,30 @@ export async function run(): Promise<void> {
     core.debug('GITHUB_STEP_SUMMARY is not set; the TrustBridge Job Summary will be skipped. See docs/GHES_COMPATIBILITY.md.');
   }
 
+  // Issue #1082 — write schema-validated validation.json when requested and expose its path.
+  let writtenValidationJsonPath: string | undefined;
+  if (writeValidationJsonEnabled) {
+    const workspaceRoot = process.env.GITHUB_WORKSPACE || process.cwd();
+    try {
+      const resolvedPath = resolveValidationJsonPath(validationJsonPathInput, workspaceRoot);
+      writeValidationJson({
+        result,
+        stellarAddress,
+        assetCode: normalizedAsset.assetCode,
+        assetIssuer: normalizedAsset.assetIssuer,
+        horizonUrl,
+        outputPath: validationJsonPathInput,
+        workspaceRoot,
+      });
+      writtenValidationJsonPath = resolvedPath;
+      core.info(`Wrote validation JSON artifact to ${resolvedPath}`);
+    } catch (artifactErr) {
+      const message = `Failed to write validation JSON artifact: ${getErrorMessage(artifactErr)}`;
+      core.error(message);
+      core.setFailed(message);
+    }
+  }
+
   const validatedAt = new Date().toISOString();
   setValidationOutputs(result, commentUrl, fullReportPath, {
     horizonUrl,
@@ -1227,6 +1255,7 @@ export async function run(): Promise<void> {
     checkRunId,
     checkRunConclusion,
     snoozeExpired,
+    validationJsonPath: writtenValidationJsonPath,
   });
 
   // Batch outputs last so the single-address defaults above never clobber

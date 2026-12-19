@@ -68,6 +68,11 @@ export interface ActionOutputExtras {
    * `false`, publishing `snooze_expired` as `"false"` when absent.
    */
   snoozeExpired?: boolean;
+  /**
+   * #1082 — Resolved absolute path to the written validation JSON artifact
+   * when `write_validation_json` is true, empty otherwise.
+   */
+  validationJsonPath?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -536,6 +541,11 @@ export interface ActionOutputs {
   diagnostics_zip_path: string;
   /** Issue #965 — outcome code of the diagnostics bundle (default `disabled`). */
   diagnostics_zip_status: string;
+  /**
+   * Issue #1082 — absolute path of the written validation JSON artifact when
+   * `write_validation_json` is true, empty otherwise.
+   */
+  validation_json_path: string;
 }
 
 export function toActionOutputs(
@@ -663,6 +673,7 @@ export function toActionOutputs(
     // Issue #965 — overwritten by index.ts when diagnostics_zip_path is set.
     diagnostics_zip_path: '',
     diagnostics_zip_status: 'disabled',
+    validation_json_path: extras.validationJsonPath ?? '',
     outputs_truncated: toBooleanOutput(assetsTrustlineStatusTruncation.truncated, 'outputs_truncated'),
   };
 }
@@ -1006,9 +1017,124 @@ export interface WriteValidationJsonOptions {
   workspaceRoot?: string;
 }
 
+export const VALIDATION_ARTIFACT_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['schemaVersion', 'timestamp', 'address', 'asset', 'readiness', 'checks', 'balances'],
+  properties: {
+    schemaVersion: { type: 'string', minLength: 1 },
+    timestamp: { type: 'string', minLength: 1 },
+    address: { type: 'string', minLength: 1 },
+    asset: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['code', 'issuer'],
+      properties: {
+        code: { type: 'string', minLength: 1 },
+        issuer: { type: 'string' },
+      },
+    },
+    horizonUrl: { type: 'string' },
+    readiness: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ready', 'totalChecks', 'passedChecks', 'failedChecks', 'failedLabels'],
+      properties: {
+        ready: { type: 'boolean' },
+        totalChecks: { type: 'integer', minimum: 0 },
+        passedChecks: { type: 'integer', minimum: 0 },
+        failedChecks: { type: 'integer', minimum: 0 },
+        failedLabels: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    checks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['label', 'passed', 'detail'],
+        properties: {
+          label: { type: 'string' },
+          passed: { type: 'boolean' },
+          detail: { type: 'string' },
+        },
+      },
+    },
+    balances: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['xlm'],
+      properties: {
+        xlm: { type: 'string' },
+      },
+    },
+    delta: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['newlyPassed', 'newlyFailed', 'unchanged', 'improved', 'regressed'],
+      properties: {
+        previousTimestamp: { type: 'string' },
+        newlyPassed: { type: 'array', items: { type: 'string' } },
+        newlyFailed: { type: 'array', items: { type: 'string' } },
+        unchanged: { type: 'array', items: { type: 'string' } },
+        changed: { type: 'array', items: { type: 'string' } },
+        improved: { type: 'boolean' },
+        regressed: { type: 'boolean' },
+      },
+    },
+    privacyMode: { type: 'boolean' },
+  },
+};
+
+const validationArtifactValidator = ajv.compile(VALIDATION_ARTIFACT_SCHEMA);
+
+/**
+ * Validate a `validation.json` artifact against the published schema
+ * (`schemas/validation-artifact.schema.json`, Issue #1082).
+ */
+export function validateValidationArtifact(payload: unknown): void {
+  const normalized: unknown =
+    payload === undefined ? undefined : JSON.parse(JSON.stringify(payload));
+  if (validationArtifactValidator(normalized)) return;
+
+  const violations: ActionOutputViolation[] = (validationArtifactValidator.errors ?? []).map((err) => ({
+    output: 'validation_json',
+    path: err.instancePath ? `validation_json${err.instancePath}` : 'validation_json',
+    message: err.message ?? 'schema validation failed',
+  }));
+  throw new ActionOutputSchemaError(
+    violations.length > 0
+      ? violations
+      : [{ output: 'validation_json', path: 'validation_json', message: 'schema validation failed' }],
+  );
+}
+
+/**
+ * Resolve `validation_json_path` within the workflow workspace, rejecting
+ * empty values, NUL bytes, and path-traversal attempts outside `workspaceRoot`.
+ */
+export function resolveValidationJsonPath(outputPath: string, workspaceRoot?: string): string {
+  const trimmed = outputPath.trim();
+  if (!trimmed) {
+    throw new Error('validation_json_path must not be empty.');
+  }
+  if (trimmed.includes('\0')) {
+    throw new Error('validation_json_path must not contain NUL bytes.');
+  }
+  const root = path.resolve(workspaceRoot || process.env.GITHUB_WORKSPACE || process.cwd());
+  const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(root, trimmed);
+  if (resolved === root || !resolved.startsWith(root + path.sep)) {
+    throw new Error(
+      `validation_json_path must resolve inside the workspace (${root}); got "${outputPath}".`,
+    );
+  }
+  return resolved;
+}
+
 /**
  * Write a structured `validation.json` artifact for security review and
- * cross-run delta comparison. Never includes `github_token` or auth headers.
+ * cross-run delta comparison. Validates the artifact against the published
+ * schema before writing and never includes `github_token` or auth headers.
  */
 export function writeValidationJson(options: WriteValidationJsonOptions): ValidationArtifact {
   const buildOpts: BuildValidationArtifactOptions = {
@@ -1022,10 +1148,9 @@ export function writeValidationJson(options: WriteValidationJsonOptions): Valida
   };
 
   const payload = buildValidationArtifact(buildOpts);
-  const root = options.workspaceRoot || process.env.GITHUB_WORKSPACE || process.cwd();
-  const absolutePath = path.isAbsolute(options.outputPath)
-    ? options.outputPath
-    : path.resolve(root, options.outputPath);
+  validateValidationArtifact(payload);
+
+  const absolutePath = resolveValidationJsonPath(options.outputPath, options.workspaceRoot);
 
   const dir = path.dirname(absolutePath);
   if (!fs.existsSync(dir)) {
