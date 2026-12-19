@@ -98,19 +98,41 @@ Always bump the version and describe the change in the version history section o
 
 ## How to regenerate the fixture from the contract
 
-Run `scripts/regen-soroban-fixture.sh` and follow the inline step-by-step instructions.
-The script documents the exact `curl` / `stellar` CLI commands needed to capture live
-`simulateTransaction` responses from the testnet Soroban RPC endpoint.
+`scripts/regen-soroban-fixture.sh` takes **explicit, required inputs** (no hidden defaults):
 
-**Quick summary:**
+```bash
+scripts/regen-soroban-fixture.sh --network testnet --contract-id <C-address> [--rpc-url https://...]
+```
 
-1. Identify the deployed testnet contract ID from the `trustbridge-contract` repo.
-2. Capture a `simulateTransaction` response for a **registered** username (found).
-3. Capture a response for an **unregistered** username (not_found / void retval).
+| Argument | Required | Meaning |
+|----------|----------|---------|
+| `--network <testnet\|futurenet\|pubnet>` | yes | Selects the pinned RPC URL and network passphrase printed by the script |
+| `--contract-id <C-address>` | yes | Deployed contract; must match `^C[A-Z2-7]{55}$` |
+| `--rpc-url <https URL>` | no | Overrides the pinned RPC URL (https only) |
+| `--allow-pubnet` | for `pubnet` | Without it `--network pubnet` is refused |
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Inputs valid; pinned values and next steps printed |
+| `2` | Missing/unknown/malformed argument (message names the argument) |
+| `3` | `pubnet` requested without `--allow-pubnet` |
+
+Fixtures regenerated against the wrong network silently change the contract shape the tests
+assert, so use `testnet` unless you are deliberately re-baselining against `pubnet`.
+
+**Procedure:**
+
+1. Identify the deployed contract ID in the `trustbridge-contract` repo for the chosen network.
+2. Run the script with `--network` and `--contract-id`; it prints the pinned RPC URL and passphrase.
+3. Capture a `simulateTransaction` response for a **registered** username (found) and an
+   **unregistered** one (not_found / void retval) using those pinned values.
 4. Merge into the fixture JSON, redacting real addresses (use `SOROBAN_CONTRACT_FIXTURES.validContractId`).
-5. Bump `_fixture_version`.
-6. Run `npm test -- --testPathPattern 'soroban' --no-coverage` to verify.
-7. Commit the updated fixture alongside any `parseAddressFromSimulateResult` changes.
+5. Bump `_fixture_version` and add a line to the version history in the script.
+6. **Review the fixture diff** — `git diff -- __tests__/fixtures/soroban/`. Only the intended
+   scenarios may change; confirm `_fixture_contract_id` is unchanged unless you meant to change it,
+   no real G-addresses or secrets appear, and hand-crafted defensive scenarios are untouched.
+7. Run `npm test -- --testPathPattern 'soroban' --no-coverage`.
+8. Commit the updated fixture alongside any `parseAddressFromSimulateResult` changes.
 
 ---
 

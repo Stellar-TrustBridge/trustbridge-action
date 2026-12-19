@@ -6,6 +6,7 @@ import {
   contractExistsOnChain,
   ContractLookupError,
   ContractConfig,
+  SOROBAN_CONTRACT_FIXTURES,
 } from '../src/soroban';
 import fetch from 'node-fetch';
 
@@ -834,5 +835,56 @@ describe('Issue #730: C-address redaction in logs (src/logger.ts)', () => {
   it('leaves a non-contract value untouched', () => {
     expect(redactContractAddress('not-a-contract')).toBe('not-a-contract');
     expect(redactContractAddress('')).toBe('');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #1052 — scripts/regen-soroban-fixture.sh takes explicit, pinned inputs
+// ---------------------------------------------------------------------------
+describe('regen-soroban-fixture.sh inputs (Issue #1052)', () => {
+  const { spawnSync } = require('child_process') as typeof import('child_process');
+  const script = path.resolve(__dirname, '../scripts/regen-soroban-fixture.sh');
+  const CID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+  const run = (...args: string[]) => spawnSync('bash', [script, ...args], { encoding: 'utf8' });
+
+  it('happy path: prints the pinned testnet RPC, passphrase and contract id', () => {
+    const r = run('--network', 'testnet', '--contract-id', CID);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('https://soroban-testnet.stellar.org');
+    expect(r.stdout).toContain('Test SDF Network ; September 2015');
+    expect(r.stdout).toContain(CID);
+    expect(r.stdout).toContain('git diff -- __tests__/fixtures/soroban/');
+  });
+
+  it('fails (exit 2) when --network or --contract-id is missing', () => {
+    const noNet = run('--contract-id', CID);
+    expect(noNet.status).toBe(2);
+    expect(noNet.stderr).toContain('--network is required');
+    const noId = run('--network', 'testnet');
+    expect(noId.status).toBe(2);
+    expect(noId.stderr).toContain('--contract-id is required');
+  });
+
+  it('refuses pubnet without --allow-pubnet (exit 3) and allows it with the flag', () => {
+    const refused = run('--network', 'pubnet', '--contract-id', CID);
+    expect(refused.status).toBe(3);
+    expect(refused.stderr).toContain('--allow-pubnet');
+    expect(refused.stdout).toBe('');
+    const allowed = run('--network', 'pubnet', '--contract-id', CID, '--allow-pubnet');
+    expect(allowed.status).toBe(0);
+    expect(allowed.stdout).toContain('Public Global Stellar Network ; September 2015');
+  });
+
+  it('rejects malformed contract ids, unknown networks and non-https RPC overrides (exit 2)', () => {
+    expect(run('--network', 'testnet', '--contract-id', SOROBAN_CONTRACT_FIXTURES.invalidContractId).status).toBe(2);
+    expect(run('--network', 'testnet', '--contract-id', SOROBAN_CONTRACT_FIXTURES.malformedContractId).status).toBe(2);
+    expect(run('--network', 'mainnet', '--contract-id', CID).status).toBe(2);
+    expect(run('--network', 'testnet', '--contract-id', CID, '--rpc-url', 'http://insecure.example').status).toBe(2);
+  });
+
+  it('keeps the docs in step with the script arguments', () => {
+    const doc = fs.readFileSync(path.resolve(__dirname, '../docs/SOROBAN_CONTRACT_FIXTURES.md'), 'utf8');
+    for (const flag of ['--network', '--contract-id', '--rpc-url', '--allow-pubnet']) expect(doc).toContain(flag);
+    expect(doc).toContain('Review the fixture diff');
   });
 });

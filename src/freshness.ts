@@ -20,6 +20,8 @@
  * - The root endpoint gives a single authoritative freshness signal for
  *   the whole node, regardless of which account is being checked.
  *
+ * Unknown outcomes (fetch error, missing/unparseable timestamp, clock skew) fail
+ * closed: `fresh: false` with a stable `reason` (FRESHNESS_REASONS).
  * Default behaviour: warn (not fail) when stale. Set
  * `ledger_freshness_fail_on_stale: true` to hard-fail.
  * The guard is opt-in: disabled by default to preserve backward
@@ -39,9 +41,25 @@ export interface HorizonRootResponse {
   core_latest_ledger?: number;
 }
 
+/** Stable, documented reasons a freshness check did not pass (docs/TROUBLESHOOTING.md). */
+export const FRESHNESS_REASONS = [
+  'fetch_failed',
+  'missing_closed_at',
+  'unparseable_closed_at',
+  'clock_skew',
+  'stale',
+] as const;
+export type FreshnessReason = (typeof FRESHNESS_REASONS)[number];
+
 export interface FreshnessCheckResult {
-  /** Whether the freshness check considers the node fresh enough. */
+  /**
+   * Whether the freshness check considers the node fresh enough. Fails closed:
+   * `false` whenever freshness cannot be established (status 'unknown'), not
+   * just when the node is provably stale.
+   */
   fresh: boolean;
+  /** Stable reason for a non-ok outcome; absent when status is 'ok'. */
+  reason?: FreshnessReason;
   /**
    * Lag in seconds between the latest ledger close time and now.
    * Null if the root endpoint did not return a usable timestamp.
@@ -54,7 +72,7 @@ export interface FreshnessCheckResult {
   /**
    * 'ok'      — within threshold
    * 'stale'   — lag exceeded threshold
-   * 'unknown' — could not read the freshness signal (endpoint error / missing field)
+   * 'unknown' — could not read the freshness signal (endpoint error / missing field); fails closed (`fresh: false`)
    */
   status: 'ok' | 'stale' | 'unknown';
 }
@@ -144,10 +162,11 @@ export async function checkLedgerFreshness(
     globalMetrics.recordMetric('freshness_check_failed', 1, 'count');
     globalMetrics.incrementCounter('freshness_check_failed');
     return {
-      fresh: true, // fail-open: unknown is not treated as stale
+      fresh: false, // fail closed: an unreadable freshness signal is not proof of fresh data
+      reason: 'fetch_failed',
       lagSeconds: null,
       latestLedger: null,
-      message: `Could not fetch Horizon root for freshness check: ${message}. Proceeding (fail-open).`,
+      message: `Could not fetch Horizon root for freshness check: ${message}. Failing closed.`,
       status: 'unknown',
     };
   }
@@ -163,10 +182,11 @@ export async function checkLedgerFreshness(
     });
     globalMetrics.recordMetric('freshness_check_unknown', 1, 'count');
     return {
-      fresh: true,
+      fresh: false,
+      reason: 'missing_closed_at',
       lagSeconds: null,
       latestLedger,
-      message: 'Horizon root did not include history_latest_ledger_closed_at; freshness unknown. Proceeding (fail-open).',
+      message: 'Horizon root did not include history_latest_ledger_closed_at; freshness unknown. Failing closed.',
       status: 'unknown',
     };
   }
@@ -180,10 +200,11 @@ export async function checkLedgerFreshness(
     });
     globalMetrics.recordMetric('freshness_check_unknown', 1, 'count');
     return {
-      fresh: true,
+      fresh: false,
+      reason: 'unparseable_closed_at',
       lagSeconds: null,
       latestLedger,
-      message: `Horizon root history_latest_ledger_closed_at ("${closedAtRaw}") could not be parsed; freshness unknown. Proceeding (fail-open).`,
+      message: `Horizon root history_latest_ledger_closed_at ("${closedAtRaw}") could not be parsed; freshness unknown. Failing closed.`,
       status: 'unknown',
     };
   }
@@ -192,10 +213,11 @@ export async function checkLedgerFreshness(
   if (signedLagSeconds < -clockSkewToleranceSeconds) {
     globalMetrics.incrementCounter('freshness_clock_skew_unknown');
     return {
-      fresh: true,
+      fresh: false,
+      reason: 'clock_skew',
       lagSeconds: signedLagSeconds,
       latestLedger,
-      message: `Horizon ledger close time is ${Math.abs(signedLagSeconds).toFixed(1)}s in the future, exceeding the allowed clock-skew tolerance of ${clockSkewToleranceSeconds}s. Freshness is unknown; proceeding fail-open.`,
+      message: `Horizon ledger close time is ${Math.abs(signedLagSeconds).toFixed(1)}s in the future, exceeding the allowed clock-skew tolerance of ${clockSkewToleranceSeconds}s. Freshness is unknown; failing closed.`,
       status: 'unknown',
     };
   }
@@ -219,6 +241,7 @@ export async function checkLedgerFreshness(
     globalMetrics.incrementCounter('freshness_stale_count');
     return {
       fresh: false,
+      reason: 'stale',
       lagSeconds,
       latestLedger,
       message: `Horizon appears stale: latest ledger was closed ${lagSeconds.toFixed(1)}s ago (threshold: ${maxLagSeconds}s). ` +

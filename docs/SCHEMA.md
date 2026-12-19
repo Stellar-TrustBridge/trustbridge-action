@@ -192,6 +192,10 @@ required fields, and empty-string sentinels.
 
 ---
 
+### Output error paths (Issue #1048)
+
+Violations from `validateActionOutput` use `formatOutputErrorPath`: `$.<output>` for root errors, `$.<output>[0].field` for nested array entries, and the missing (`required`) or unexpected (`additionalProperties`) property is appended. Keys that are not plain identifiers are bracket-quoted, e.g. `$.matrix_ready_map["a-b"]`. Covered for every entry of `STRUCTURED_OUTPUT_SCHEMAS` in `__tests__/output-schema-validation.test.ts`.
+
 ## Webhook and reason-code versioning policy
 
 Two machine-readable contracts besides the input schema are consumed by Wave

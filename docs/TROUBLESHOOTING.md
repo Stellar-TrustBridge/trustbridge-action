@@ -186,6 +186,10 @@ on `LOG_CONTEXT_KEY_ALLOWLIST`, so strict-mode redaction keeps it.
 
 Test coverage: `__tests__/correlation-id.test.ts`.
 
+## Ledger freshness check reports "unknown" (Issue #1045)
+
+`check_ledger_freshness` reads the Horizon root (`GET /`). `fetchHorizonRoot` rejects on a non-2xx status (`Horizon root endpoint returned HTTP 503`), a non-JSON body, or a response slower than the timeout (`Horizon root endpoint timed out after Nms`). `checkLedgerFreshness` converts these, a missing `history_latest_ledger_closed_at`, an unparseable timestamp and excessive clock skew into `status: "unknown"` and **fails closed**: `fresh: false` with a stable `reason` (`fetch_failed`, `missing_closed_at`, `unparseable_closed_at`, `clock_skew`; `stale` for a lag above `max_ledger_lag_seconds`) and a message containing `Failing closed`. Unreadable freshness is never treated as fresh data. `freshness_check_failed` / `freshness_check_unknown` metrics are recorded. Treat repeated "unknown" results as a Horizon outage and check `horizon_url`.
+
 ## Friendbot funding failed
 
 With `use_friendbot: true`, a failed Friendbot call does not fail the job by
@@ -338,6 +342,8 @@ The zip contains:
 | `run-info.json` | Horizon status, latency, retries and (redacted) error, when available |
 
 Nothing sensitive is included: `github_token`, webhook secrets, anything whose name contains `token`, `secret` or `password`, Stellar secret seeds, GitHub and bearer tokens, JWTs and PEM private keys are replaced, and every Stellar address is masked to first-4/last-4. Lines longer than 1 KiB are cut before redaction, and each file is capped at 256 KiB. The same input always produces the same bytes, so re-running writes nothing new, and the archive is written to a temporary file and renamed, so an interrupted run never leaves a truncated zip.
+
+Bounds (enforced and covered by `__tests__/diagnostics-zip.test.ts`): `diagnostics_zip_max_bytes` must be between 4096 (`DIAGNOSTICS_ZIP_MIN_BYTES`) and 52428800 (`DIAGNOSTICS_ZIP_MAX_BYTES_CEILING`) — values outside the range are **rejected** with a message naming both bounds, not silently clamped. Each file inside the bundle is capped at 262144 bytes (`DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES`; a longer file is cut and ends with `[truncated by trustbridge-action]`), and any line longer than 1024 characters is cut and ends with `...[line truncated]`. `diagnostics_zip_status` is always one of `written`, `unchanged`, `disabled`, `invalid_path`, `invalid_max_bytes`, `too_large`, `write_failed`.
 
 The `diagnostics_zip_path` must end in `.zip` and resolve inside `GITHUB_WORKSPACE`. If the bundle exceeds `diagnostics_zip_max_bytes`, optional files are dropped (extra files first, then `diagnostics.md`, then `run-info.json`) and listed under `omitted` in the manifest.
 
