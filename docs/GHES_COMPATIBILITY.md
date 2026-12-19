@@ -126,9 +126,15 @@ With `webhook_auth_mode: oidc`, TrustBridge calls `core.getIDToken(webhook_oidc_
 - On github.com, an enterprise can customise the issuer (`https://token.actions.githubusercontent.com/<enterprise>`). If you do, configure the receiver for that issuer. TrustBridge does not change the token.
 - These matrix rows were checked against code constants and GitHub's published GHES OIDC documentation, not against a live GHES instance (see the status note at the top).
 
-## Proxy Configuration (Issue #451)
+## Proxy Configuration (Issue #451, Issue #1081)
 
-GHES self-hosted runners behind a corporate proxy require standard proxy environment variables to be set so TrustBridge can reach both the GitHub API and the Stellar Horizon API.
+GHES self-hosted runners behind a corporate proxy require standard proxy environment variables to be set so TrustBridge can reach both the GitHub API and all outbound non-GitHub endpoints.
+
+All outbound non-GitHub HTTP requests route through `createProxiedFetch()` (while GitHub API traffic uses `getOctokitProxyOptions()`):
+- **Stellar Horizon API** (`fetchAccount`, `fetchClaimableBalanceCount`, `fetchNetworkPassphrase`, `callFriendbot`, and `fetchHorizonRoot` ledger freshness)
+- **SEP-0001 `stellar.toml` and SEP-0002 federation lookups** (`fetchSSRFSafe` in `src/ssrf.ts`, used by `src/toml.ts` and `src/federation.ts`)
+- **Soroban RPC and SAC metadata lookups** (`src/soroban.ts`)
+- **Dashboard webhooks and dashboard roster** (`deliverWebhook` in `src/webhook.ts` and `fetchDashboardRoster` in `src/roster.ts`)
 
 ### Required environment variables
 

@@ -71,7 +71,8 @@ export function redactProxyUrl(url: string): string {
       return parsed.toString();
     }
   } catch {
-    // Not a valid URL — return as-is (caller will handle).
+    // Malformed URL — still mask any embedded userinfo pattern before returning.
+    return redactProxyCredentials(url);
   }
   return url;
 }
@@ -235,11 +236,16 @@ export function createProxyAgent(
     });
     return new HttpsProxyAgent(cfg.proxyUrl);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = safeProxyErrorMessage(err);
     logger.warn(`Failed to create proxy agent: ${msg}`, { component: 'proxy' });
     return undefined;
   }
 }
+
+export type ProxiedFetchLike = (
+  url: string | import('node-fetch').Request,
+  init?: import('node-fetch').RequestInit,
+) => Promise<import('node-fetch').Response>;
 
 /**
  * Wrap a `node-fetch`-like function to route requests through an HTTPS proxy.
@@ -248,11 +254,16 @@ export function createProxyAgent(
  * injects the proxy agent into each request when a proxy is configured.
  *
  * SSRF protections remain active — the proxy agent only handles transport.
+ * Any error messages containing embedded proxy credentials are redacted before
+ * rethrowing so secrets never leak to logs.
  */
-export function createProxiedFetch(config?: ProxyConfig) {
+export function createProxiedFetch(
+  config?: ProxyConfig,
+  baseFetch?: ProxiedFetchLike,
+): ProxiedFetchLike | undefined {
   const cfg = config ?? getProxyConfig();
   if (!cfg.proxyUrl) {
-    // No proxy configured — return the default fetch unchanged.
+    // No proxy configured — return undefined so callers can use direct fetch unchanged.
     return undefined;
   }
 
@@ -262,13 +273,24 @@ export function createProxiedFetch(config?: ProxyConfig) {
   ): Promise<import('node-fetch').Response> {
     const targetUrl = typeof url === 'string' ? url : url.url;
     const agent = createProxyAgent(targetUrl, cfg);
-    if (!agent) {
-      // Bypass proxy for this specific request (NO_PROXY match or error).
-      const { default: fetch } = await import('node-fetch');
-      return fetch(url, init);
+    const fetchImpl = baseFetch ?? (await import('node-fetch')).default;
+    try {
+      if (!agent) {
+        // Bypass proxy for this specific request (NO_PROXY match or soft-fail).
+        return await fetchImpl(url, init);
+      }
+      return await fetchImpl(url, { ...init, agent });
+    } catch (err) {
+      if (err instanceof Error) {
+        const redacted = safeProxyErrorMessage(err);
+        if (redacted !== err.message) {
+          const safeErr = new Error(redacted);
+          safeErr.name = err.name;
+          throw safeErr;
+        }
+      }
+      throw err;
     }
-    const { default: fetch } = await import('node-fetch');
-    return fetch(url, { ...init, agent });
   };
 }
 

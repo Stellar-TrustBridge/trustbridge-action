@@ -2,7 +2,7 @@ import * as tls from 'tls';
 import * as crypto from 'crypto';
 import { defaultCache, SimpleCache } from './cache';
 import { logger, redactHorizonUrl, redactStellarAddress, redactString, LogContext } from './logger';
-import { redactProxyCredentials } from './proxy';
+import { createProxiedFetch, redactProxyCredentials } from './proxy';
 import { inferStellarNetwork } from './links';
 import { globalMetrics, globalHorizonHistogram } from './metrics';
 import { RateBudgetTracker, CircuitBreaker, CircuitOpenError, addJitter } from './resilience';
@@ -1063,7 +1063,7 @@ export async function fetchAccount(
   options: FetchAccountOptions = {},
 ): Promise<HorizonAccount> {
   const fetch: FetchLike =
-    options.fetchFn ?? (await import('node-fetch')).default;
+    options.fetchFn ?? createProxiedFetch() ?? (await import('node-fetch')).default;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
@@ -1588,7 +1588,7 @@ export async function fetchClaimableBalanceCount(
     return 0;
   }
   const url = `${normalized}/claimable_balances?claimant=${encodeURIComponent(stellarAddress)}&limit=5`;
-  const fetcher = fetchFn ?? (await import('node-fetch')).default;
+  const fetcher = fetchFn ?? createProxiedFetch() ?? (await import('node-fetch')).default;
 
   try {
     const controller = new AbortController();
@@ -1948,7 +1948,7 @@ export async function fetchNetworkPassphrase(
   horizonUrl: string,
   options: FetchAccountOptions = {},
 ): Promise<string> {
-  const fetchImpl = options.fetchFn ?? (await import('node-fetch')).default;
+  const fetchImpl = options.fetchFn ?? createProxiedFetch() ?? (await import('node-fetch')).default;
   const timeoutMs = options.timeoutMs || 15000;
   const maxRetries = options.maxRetries ?? 3;
 
@@ -2128,8 +2128,11 @@ export async function callFriendbot(
   // Add address parameter
   const urlWithParam = `${parsedFriendbot.origin}${parsedFriendbot.pathname}?addr=${encodeURIComponent(stellarAddress)}`;
 
-  const fetch = fetchFn ?? ((globalThis as unknown as { fetch?: typeof globalThis.fetch }).fetch
-    ?? (await import('node-fetch')).default as unknown as typeof globalThis.fetch);
+  const fetch =
+    fetchFn ??
+    (createProxiedFetch() as unknown as typeof globalThis.fetch | undefined) ??
+    ((globalThis as unknown as { fetch?: typeof globalThis.fetch }).fetch ??
+      ((await import('node-fetch')).default as unknown as typeof globalThis.fetch));
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

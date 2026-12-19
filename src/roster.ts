@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import { AssigneeAddressMap } from './inputs';
 import { validateSsrfSafeUrl } from './validation';
 import { isValidStellarAddress } from './checks';
+import { createProxiedFetch } from './proxy';
 
 const MAX_ROSTER_SIZE_BYTES = 1024 * 1024; // 1 MB limit
 
@@ -427,8 +428,10 @@ export async function fetchDashboardRoster(
   secret: string,
   timeoutMs: number,
   allowHttp: boolean = false,
-  fetchFn: typeof fetch = fetch
+  fetchFn?: typeof fetch
 ): Promise<AssigneeAddressMap> {
+  const resolvedFetch: typeof fetch =
+    fetchFn ?? (createProxiedFetch() as unknown as typeof fetch | undefined) ?? fetch;
   const trimmedUrl = url.trim();
   if (!trimmedUrl) {
     throw new Error('Dashboard roster URL cannot be empty.');
@@ -462,7 +465,7 @@ export async function fetchDashboardRoster(
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      currentResponse = await fetchFn(targetUrl, {
+      currentResponse = await resolvedFetch(targetUrl, {
         method: 'GET',
         headers,
         signal: controller.signal as AbortSignal,

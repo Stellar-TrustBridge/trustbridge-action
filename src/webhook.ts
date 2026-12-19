@@ -68,6 +68,7 @@ import type { AssetReasonEvaluation } from './assets';
 import { ASSET_REASON_CODES, WEBHOOK_DELIVERY_REASON_CODES, deprecatedReasonCodesFor, type AssetReasonCode } from './reasonCodes';
 import { traceWebhookDeliver } from './tracing';
 import { truncateJsonArray } from './outputs';
+import { createProxiedFetch } from './proxy';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -989,8 +990,10 @@ export function readWebhookPayloadForConsumer(input: unknown): WebhookConsumerRe
 export async function deliverWebhook(
   payload: WebhookPayload,
   config: WebhookConfig,
-  fetchFn: typeof fetch = fetch,
+  fetchFn?: typeof fetch,
 ): Promise<WebhookDeliveryResult> {
+  const resolvedFetch: typeof fetch =
+    fetchFn ?? (createProxiedFetch() as unknown as typeof fetch | undefined) ?? fetch;
   const timeoutMs = config.timeoutMs ?? 5_000;
 
   // Fail closed: never send a body that breaks the published receiver contract.
@@ -1055,7 +1058,7 @@ export async function deliverWebhook(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetchFn(config.webhookUrl, {
+    const response = await resolvedFetch(config.webhookUrl, {
       method: 'POST',
       headers,
       body,

@@ -332,6 +332,13 @@ export interface SSRFFetchOptions {
    * connection to a vetted address).
    */
   dnsLookup?: SSRFDnsLookup | false;
+
+  /**
+   * Optional custom fetch implementation (primarily for unit tests).
+   * When omitted, routes through `createProxiedFetch()` if proxy env vars
+   * (`HTTPS_PROXY` / `HTTP_PROXY`) are set, falling back to `globalThis.fetch`.
+   */
+  fetchFn?: typeof fetch;
 }
 
 /**
@@ -425,6 +432,12 @@ export async function fetchSSRFSafe(
   const seenRedirects = new Set<string>();
   let redirectCount = 0;
 
+  const proxiedFetch = options.fetchFn
+    ? undefined
+    : (await import('./proxy')).createProxiedFetch();
+  const fetchImpl: typeof fetch =
+    options.fetchFn ?? (proxiedFetch as unknown as typeof fetch | undefined) ?? fetch;
+
   while (true) {
     const validation = validateSSRFSafeUrl(currentUrl);
     if (!validation.valid) {
@@ -442,7 +455,7 @@ export async function fetchSSRFSafe(
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
-      const response = await fetch(currentUrl, {
+      const response = await fetchImpl(currentUrl, {
         signal: controller.signal,
         redirect: 'manual',
         headers: {
@@ -531,30 +544,49 @@ export async function fetchSSRFSafe(
         };
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) {
-        return { ok: false, error: 'Response body is not readable', status: response.status };
-      }
-
       const chunks: Uint8Array[] = [];
       let totalBytes = 0;
+      const body = response.body as unknown;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
+      if (body && typeof (body as ReadableStream<Uint8Array>).getReader === 'function') {
+        const reader = (body as ReadableStream<Uint8Array>).getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
 
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBodyBytes) {
-          await reader.cancel();
-          return {
-            ok: false,
-            error: `Response body exceeds limit of ${maxBodyBytes} bytes`,
-            status: response.status,
-          };
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBodyBytes) {
+            await reader.cancel();
+            return {
+              ok: false,
+              error: `Response body exceeds limit of ${maxBodyBytes} bytes`,
+              status: response.status,
+            };
+          }
+
+          chunks.push(value);
         }
-
-        chunks.push(value);
+      } else if (body && typeof (body as AsyncIterable<Uint8Array | string>)[Symbol.asyncIterator] === 'function') {
+        for await (const rawChunk of body as AsyncIterable<Uint8Array | string>) {
+          const value =
+            rawChunk instanceof Uint8Array ? rawChunk : Buffer.from(rawChunk);
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBodyBytes) {
+            const destroyable = body as { destroy?: () => void };
+            if (typeof destroyable.destroy === 'function') {
+              destroyable.destroy();
+            }
+            return {
+              ok: false,
+              error: `Response body exceeds limit of ${maxBodyBytes} bytes`,
+              status: response.status,
+            };
+          }
+          chunks.push(value);
+        }
+      } else {
+        return { ok: false, error: 'Response body is not readable', status: response.status };
       }
 
       const decoder = new TextDecoder();

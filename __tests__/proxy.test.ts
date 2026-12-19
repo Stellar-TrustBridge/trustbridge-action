@@ -276,6 +276,84 @@ describe('proxy module', () => {
       expect(proxiedFetch).toBeDefined();
       expect(typeof proxiedFetch).toBe('function');
     });
+
+    it('attaches an HttpsProxyAgent for string and Request-like URLs not in NO_PROXY', async () => {
+      const baseFetch = jest.fn().mockResolvedValue({ ok: true, status: 200 });
+      const proxiedFetch = createProxiedFetch(
+        { proxyUrl: 'http://proxy.corp:8080', noProxyHosts: ['internal.corp'] },
+        baseFetch as never,
+      );
+      expect(proxiedFetch).toBeDefined();
+
+      await proxiedFetch!('https://horizon.stellar.org/accounts/G123', { method: 'GET' });
+      expect(baseFetch).toHaveBeenCalledTimes(1);
+      const firstInit = baseFetch.mock.calls[0][1];
+      expect(firstInit).toBeDefined();
+      expect(firstInit.agent).toBeDefined();
+      expect(firstInit.agent).toHaveProperty('proxy');
+
+      await proxiedFetch!({ url: 'https://stellar.example.org/.well-known/stellar.toml' } as never);
+      expect(baseFetch).toHaveBeenCalledTimes(2);
+      expect(baseFetch.mock.calls[1][1].agent).toBeDefined();
+    });
+
+    it('bypasses proxy (omits agent) when target host matches NO_PROXY', async () => {
+      const baseFetch = jest.fn().mockResolvedValue({ ok: true, status: 200 });
+      const proxiedFetch = createProxiedFetch(
+        { proxyUrl: 'http://proxy.corp:8080', noProxyHosts: ['horizon.stellar.org', '.corp.local'] },
+        baseFetch as never,
+      );
+
+      await proxiedFetch!('https://horizon.stellar.org/accounts/G123', { method: 'GET' });
+      expect(baseFetch).toHaveBeenCalledWith('https://horizon.stellar.org/accounts/G123', { method: 'GET' });
+      expect(baseFetch.mock.calls[0][1].agent).toBeUndefined();
+    });
+
+    it('soft-fails to direct fetch (no agent) when proxy URL is rejected by SSRF or credentials policy', async () => {
+      const baseFetch = jest.fn().mockResolvedValue({ ok: true, status: 200 });
+      const ssrfBlockedFetch = createProxiedFetch(
+        { proxyUrl: 'http://127.0.0.1:8080', noProxyHosts: [] },
+        baseFetch as never,
+      );
+
+      await ssrfBlockedFetch!('https://horizon.stellar.org/accounts/G123', { method: 'GET' });
+      expect(baseFetch.mock.calls[0][1]?.agent).toBeUndefined();
+
+      const credProxyFetch = createProxiedFetch(
+        { proxyUrl: 'http://alice:s3cr3t@proxy.corp:8080', noProxyHosts: [] },
+        baseFetch as never,
+      );
+      await credProxyFetch!('https://horizon.stellar.org/accounts/G123', { method: 'GET' });
+      expect(baseFetch.mock.calls[1][1]?.agent).toBeUndefined();
+    });
+
+    it('redacts embedded credentials from transport errors while preserving error name', async () => {
+      const abortErr = new Error('connect failed via http://alice:supersecret@proxy.corp:8080');
+      abortErr.name = 'AbortError';
+      const baseFetch = jest.fn().mockRejectedValue(abortErr);
+      const proxiedFetch = createProxiedFetch(
+        { proxyUrl: 'http://proxy.corp:8080', noProxyHosts: [] },
+        baseFetch as never,
+      );
+
+      let caught: Error | undefined;
+      try {
+        await proxiedFetch!('https://horizon.stellar.org/accounts/G123');
+      } catch (err) {
+        caught = err as Error;
+      }
+
+      expect(caught).toBeDefined();
+      expect(caught?.name).toBe('AbortError');
+      expect(caught?.message).not.toContain('supersecret');
+      expect(caught?.message).toContain('http://***@proxy.corp:8080');
+    });
+
+    it('redacts malformed proxy URLs containing credentials in redactProxyUrl', () => {
+      expect(redactProxyUrl('http://alice:s3cr3t@proxy.corp:99999')).toBe(
+        'http://***@proxy.corp:99999',
+      );
+    });
   });
 
   describe('getOctokitProxyOptions', () => {
