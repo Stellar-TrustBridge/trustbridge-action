@@ -212,7 +212,7 @@ Trust operation is not the fix.
 
 ## Mutually exclusive inputs
 
-Issue #951. Some boolean inputs contradict each other. Before doing any network work, the action checks every pair in `INPUT_CONFLICT_MATRIX` (`src/inputs.ts`). If both inputs in a pair are true (`true`/`1`/`yes`, case-insensitive), the step fails at once. Each conflict is logged as an `INPUT_CONFLICT: <a> and <b> cannot both be true. …` error annotation. Unset, empty, or unrecognised values never count as true, so they never trigger a conflict.
+Issue #951 / #1085. Some boolean inputs contradict each other. Before doing any network work, `run()` in `src/index.ts` calls `assertNoInputConflicts()` (`src/inputs.ts`) against every pair in `INPUT_CONFLICT_MATRIX`. If both inputs in a pair are true (`true`/`1`/`yes`, case-insensitive), the step fails at once with `core.error` and `core.setFailed` carrying each `INPUT_CONFLICT: <a> and <b> cannot both be true. …` message before constructing Octokit or contacting Horizon. Unset, empty, or unrecognised values never count as true, so they never trigger a conflict.
 
 | Pair | Why it is rejected |
 | --- | --- |

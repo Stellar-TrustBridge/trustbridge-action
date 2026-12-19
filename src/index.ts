@@ -50,7 +50,7 @@ import {
   resolveReadyLabelInputs,
   resolveTraceSamplingRatio,
   listDeprecatedInputAliases,
-  detectInputConflicts,
+  assertNoInputConflicts,
   INPUT_CONFLICT_MATRIX,
   parseBatchMaxAddressesInput,
   parseNetworkInput,
@@ -421,17 +421,17 @@ export async function run(): Promise<void> {
   // Issue #899: each run records exactly one job outcome.
   globalMetrics.resetJobOutcome();
 
-  // Issue #951: fail early on mutually exclusive inputs, before any network work.
+  // Issue #951 / #1085: fail early on mutually exclusive inputs via assertNoInputConflicts, before any network work.
   const conflictInputNames = [...new Set(INPUT_CONFLICT_MATRIX.flatMap((rule) => [...rule.inputs]))];
-  const inputConflicts = detectInputConflicts(
-    Object.fromEntries(conflictInputNames.map((name) => [name, core.getInput(name)])),
+  const rawConflictInputs = Object.fromEntries(
+    conflictInputNames.map((name) => [name, core.getInput(name)]),
   );
-  if (inputConflicts.length > 0) {
-    for (const conflict of inputConflicts) core.error(conflict.message);
-    core.setFailed(
-      `Conflicting inputs detected (${inputConflicts.length}). ` +
-        'See docs/INPUT_VALIDATION.md#mutually-exclusive-inputs.',
-    );
+  try {
+    assertNoInputConflicts(rawConflictInputs);
+  } catch (err) {
+    const message = getErrorMessage(err);
+    core.error(message);
+    core.setFailed(message);
     return;
   }
 
