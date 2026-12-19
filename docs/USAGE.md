@@ -252,7 +252,7 @@ with:
   dashboard_roster_timeout_ms: '5000'
   dashboard_roster_allow_http: 'false'
 ```
-When configured, TrustBridge issues an HTTP GET request to `dashboard_roster_url`. When `dashboard_roster_secret` is set, requests include `X-TrustBridge-Timestamp` and `X-TrustBridge-Signature: sha256=<hex_hmac>` headers. The API must return a JSON dictionary mapping logins to addresses (e.g. `{"alice": "G...", "bob": "G..."}`).
+When configured, TrustBridge issues an HTTP GET request to `dashboard_roster_url` (wired in `src/index.ts` via `fetchDashboardRoster`, Issue #1076). When `dashboard_roster_secret` is set, it is masked via `core.setSecret` and requests include `X-TrustBridge-Timestamp` and `X-TrustBridge-Signature: sha256=<hex_hmac>` headers. The API must return a JSON dictionary mapping logins to addresses (e.g. `{"alice": "G...", "bob": "G..."}`). Resolution follows the precedence `stellar_address_input` (`workflow_input`) > `dashboard_roster_url` (`dashboard_roster`) > `assignee_address_map` (`assignee_map`); when multiple sources supply different addresses for the same assignee, the higher-precedence value wins and the disagreement is published in the `conflict_report` and `has_conflicts` outputs.
 
 **Security Tradeoffs:** `dashboard_roster_url` enforces HTTPS by default and protects against SSRF (Server-Side Request Forgery) by blocking loopback and private IP addresses. Setting `dashboard_roster_allow_http: 'true'` disables the HTTPS enforcement for the dashboard URL, which may expose the roster fetching traffic (and any signature headers) to interception. This should only be used for local testing or mock endpoints.
 

@@ -45,6 +45,7 @@ import { updateProjectV2Status } from './projects';
 import {
   getErrorMessage,
   getRunnerLanguage,
+  parseAssigneeAddressMap,
   parseBooleanInput,
   parseNumberInput,
   resolveReadyLabelInputs,
@@ -55,7 +56,9 @@ import {
   parseBatchMaxAddressesInput,
   parseNetworkInput,
   parseHomeDomainCheckModeInput,
+  type AssigneeAddressMap,
 } from './inputs';
+import { fetchDashboardRoster } from './roster';
 import { negotiateLocale } from './i18n';
 import { configureTraceSampling } from './tracing';
 import { capSnoozeWindow } from './snooze';
@@ -78,6 +81,9 @@ import {
 import {
   setValidationOutputs,
   validateActionOutput,
+  buildConflictReport,
+  type ConflictReport,
+  type ConflictSource,
   AssetTrustlineStatus,
   truncateJsonArray,
   resolveOutputTransport,
@@ -545,7 +551,23 @@ export async function run(): Promise<void> {
     core.getInput('asset_issuer') ||
     'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
   const minXlmReserveRaw = core.getInput('min_xlm_reserve') || '1.5';
-  const stellarAddress = core.getInput('stellar_address_input').trim();
+  let stellarAddress = core.getInput('stellar_address_input').trim();
+  const dashboardRosterUrl = (core.getInput('dashboard_roster_url') || '').trim();
+  const dashboardRosterSecret = core.getInput('dashboard_roster_secret') || '';
+  if (dashboardRosterSecret.trim()) {
+    core.setSecret(dashboardRosterSecret);
+  }
+  const dashboardRosterTimeoutMs = parseNumberInput(
+    core.getInput('dashboard_roster_timeout_ms'),
+    5000,
+    { min: 1000, max: 60000 },
+  );
+  const dashboardRosterAllowHttp = parseBooleanInput(
+    core.getInput('dashboard_roster_allow_http'),
+    false,
+  );
+  const assigneeAddressMapRaw = (core.getInput('assignee_address_map') || '').trim();
+  const githubUsernameInput = (core.getInput('github_username') || '').trim();
   const failOnMissing = parseBooleanInput(core.getInput('fail_on_missing'), true);
   const debugMode = parseBooleanInput(core.getInput('debug_mode'), false);
   const horizonTimeoutMs = parseNumberInput(core.getInput('horizon_timeout_ms'), 15000, {
@@ -806,6 +828,75 @@ export async function run(): Promise<void> {
       retryMaxDelayMs,
       logInputs,
     });
+  }
+
+  // Issue #317 / #1076: resolve assignee→address from dashboard_roster_url and
+  // assignee_address_map with precedence workflow_input > dashboard_roster > assignee_map,
+  // surfacing any multi-source disagreement through buildConflictReport.
+  let conflictReport: ConflictReport | undefined;
+  const payloadForAssignee = github.context.payload as {
+    assignee?: { login?: string };
+    issue?: { assignee?: { login?: string } };
+  };
+  const targetUsername = (
+    githubUsernameInput ||
+    payloadForAssignee?.assignee?.login ||
+    payloadForAssignee?.issue?.assignee?.login ||
+    github.context.actor ||
+    ''
+  )
+    .trim()
+    .replace(/^@/, '')
+    .toLowerCase();
+
+  let localAssigneeMap: AssigneeAddressMap = {};
+  if (assigneeAddressMapRaw) {
+    localAssigneeMap = parseAssigneeAddressMap(assigneeAddressMapRaw, {
+      workspaceRoot: process.env.GITHUB_WORKSPACE || process.cwd(),
+    });
+  }
+
+  let dashboardRosterMap: AssigneeAddressMap = {};
+  if (dashboardRosterUrl) {
+    dashboardRosterMap = await fetchDashboardRoster(
+      dashboardRosterUrl,
+      dashboardRosterSecret,
+      dashboardRosterTimeoutMs,
+      dashboardRosterAllowHttp,
+    );
+  }
+
+  if (dashboardRosterUrl || assigneeAddressMapRaw) {
+    const mergedRoster: AssigneeAddressMap = {
+      ...localAssigneeMap,
+      ...dashboardRosterMap,
+    };
+
+    const addressSources: ConflictSource[] = [];
+    if (stellarAddress) {
+      addressSources.push({ source: 'workflow_input', value: stellarAddress });
+    }
+    if (targetUsername && dashboardRosterMap[targetUsername]) {
+      addressSources.push({ source: 'dashboard_roster', value: dashboardRosterMap[targetUsername] });
+    }
+    if (targetUsername && localAssigneeMap[targetUsername]) {
+      addressSources.push({ source: 'assignee_map', value: localAssigneeMap[targetUsername] });
+    }
+
+    if (addressSources.length >= 2) {
+      const built = buildConflictReport({ stellar_address: addressSources });
+      if (built.hasConflicts) {
+        conflictReport = built;
+        core.warning(
+          `Conflicting Stellar address sources detected for "${targetUsername}"; ` +
+            `using highest-precedence source (${addressSources[0]!.source}).`,
+        );
+      }
+    }
+
+    if (!stellarAddress && targetUsername && mergedRoster[targetUsername]) {
+      stellarAddress = mergedRoster[targetUsername];
+    }
   }
 
   validateStellarAddress(stellarAddress);
@@ -1227,6 +1318,9 @@ export async function run(): Promise<void> {
     checkRunId,
     checkRunConclusion,
     snoozeExpired,
+    conflictReport,
+    assigneeLogin: targetUsername || undefined,
+    stellarAddress,
   });
 
   // Batch outputs last so the single-address defaults above never clobber
