@@ -1132,6 +1132,22 @@ outputs:
       Outcome of the optional diagnostics bundle: written, unchanged, disabled,
       invalid_path, invalid_max_bytes, too_large, or write_failed. See
       docs/TROUBLESHOOTING.md#diagnostics-bundle.
+  resolved_stellar_address:
+    description: >-
+      Resolved Stellar G-address when federation_resolution_enabled resolves a
+      user*domain address, empty otherwise (Issue #1077).
+  federation_memo_required:
+    description: >-
+      Whether the resolved federation destination requires a memo on payout
+      transactions ("true" or "false") (Issue #1077).
+  federation_memo_type:
+    description: >-
+      Required SEP-0002 memo type ("text", "id", or "hash") when
+      federation_memo_required is true, empty otherwise (Issue #1077).
+  federation_memo:
+    description: >-
+      Required SEP-0002 memo value when federation_memo_required is true,
+      empty otherwise (Issue #1077).
 
 runs:
   using: "node20"

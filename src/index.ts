@@ -91,6 +91,11 @@ import { validateContractAddress, clearSpans, getSpans } from './validation';
 import { readTrustbridgeConfig } from './configReader';
 import { RateBudgetTracker, RateBudgetExhaustedError } from './resilience';
 import { runStellarTomlCheck, DEFAULT_STELLAR_TOML_CACHE_TTL_MS, MAX_STELLAR_TOML_CACHE_TTL_MS } from './toml';
+import {
+  isFederationAddress,
+  resolveFederationAddress,
+  type FederationResolution,
+} from './federation';
 
 export type PostingMode = 'post' | 'dry-run' | 'off';
 export const VALID_POSTING_MODES: PostingMode[] = ['post', 'dry-run', 'off'];
@@ -545,7 +550,11 @@ export async function run(): Promise<void> {
     core.getInput('asset_issuer') ||
     'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
   const minXlmReserveRaw = core.getInput('min_xlm_reserve') || '1.5';
-  const stellarAddress = core.getInput('stellar_address_input').trim();
+  let stellarAddress = core.getInput('stellar_address_input').trim();
+  const federationResolutionEnabled = parseBooleanInput(
+    core.getInput('federation_resolution_enabled'),
+    false,
+  );
   const failOnMissing = parseBooleanInput(core.getInput('fail_on_missing'), true);
   const debugMode = parseBooleanInput(core.getInput('debug_mode'), false);
   const horizonTimeoutMs = parseNumberInput(core.getInput('horizon_timeout_ms'), 15000, {
@@ -805,6 +814,31 @@ export async function run(): Promise<void> {
       horizonMaxRequests,
       retryMaxDelayMs,
       logInputs,
+    });
+  }
+
+  // Issue #257 / #1077: resolve SEP-0002 federation addresses (user*domain) before
+  // StrKey validation when federation_resolution_enabled is explicitly true.
+  let federationResolution: FederationResolution | undefined;
+  if (isFederationAddress(stellarAddress)) {
+    if (!federationResolutionEnabled) {
+      throw new Error(
+        'Federation address detected, but federation_resolution_enabled is false. ' +
+          'Set federation_resolution_enabled: true or supply a plain Stellar G-address.',
+      );
+    }
+    const resolved = await resolveFederationAddress(stellarAddress);
+    if (!resolved) {
+      throw new Error(
+        'Failed to resolve Stellar federation address. Check stellar.toml, FEDERATION_SERVER, and memo fields.',
+      );
+    }
+    federationResolution = resolved;
+    stellarAddress = resolved.gAddress;
+    logger.info('Resolved Stellar federation address', {
+      component: 'federation',
+      stellarAddress: resolved.gAddress,
+      memoRequired: resolved.memoRequired,
     });
   }
 
@@ -1227,6 +1261,10 @@ export async function run(): Promise<void> {
     checkRunId,
     checkRunConclusion,
     snoozeExpired,
+    resolvedStellarAddress: federationResolution?.gAddress,
+    federationMemoRequired: federationResolution?.memoRequired,
+    federationMemoType: federationResolution?.memoType,
+    federationMemo: federationResolution?.memo,
   });
 
   // Batch outputs last so the single-address defaults above never clobber

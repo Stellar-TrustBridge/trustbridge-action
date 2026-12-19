@@ -68,6 +68,11 @@ export interface ActionOutputExtras {
    * `false`, publishing `snooze_expired` as `"false"` when absent.
    */
   snoozeExpired?: boolean;
+  /** #1077 — Resolved G-address and memo metadata when federation_resolution_enabled resolves a user*domain address. */
+  resolvedStellarAddress?: string;
+  federationMemoRequired?: boolean;
+  federationMemoType?: string;
+  federationMemo?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -536,6 +541,14 @@ export interface ActionOutputs {
   diagnostics_zip_path: string;
   /** Issue #965 — outcome code of the diagnostics bundle (default `disabled`). */
   diagnostics_zip_status: string;
+  /** Issue #1077 — resolved G-address when federation_resolution_enabled resolves user*domain, empty otherwise. */
+  resolved_stellar_address: string;
+  /** Issue #1077 — "true" when federation resolution requires a payment memo, "false" otherwise. */
+  federation_memo_required: string;
+  /** Issue #1077 — required federation memo type (text | id | hash), empty otherwise. */
+  federation_memo_type: string;
+  /** Issue #1077 — required federation memo value, empty otherwise. */
+  federation_memo: string;
 }
 
 export function toActionOutputs(
@@ -663,6 +676,10 @@ export function toActionOutputs(
     // Issue #965 — overwritten by index.ts when diagnostics_zip_path is set.
     diagnostics_zip_path: '',
     diagnostics_zip_status: 'disabled',
+    resolved_stellar_address: extras.resolvedStellarAddress ?? '',
+    federation_memo_required: toBooleanOutput(extras.federationMemoRequired, 'federation_memo_required'),
+    federation_memo_type: extras.federationMemoType ?? '',
+    federation_memo: extras.federationMemo ?? '',
     outputs_truncated: toBooleanOutput(assetsTrustlineStatusTruncation.truncated, 'outputs_truncated'),
   };
 }

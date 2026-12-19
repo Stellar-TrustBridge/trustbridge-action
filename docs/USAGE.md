@@ -893,7 +893,7 @@ with:
   github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-When `federation_resolution_enabled` is `false` (the default), `stellar_address_input` must already be a plain G-address. No network request is made for federation.
+When `federation_resolution_enabled` is `false` (the default), `stellar_address_input` must already be a plain G-address; federation-formatted values (`user*domain`) fail before any network request is made. When `federation_resolution_enabled: true` resolves a federation address, the action validates the resolved G-address and publishes four outputs (Issue #1077): `resolved_stellar_address`, `federation_memo_required` (`"true"`/`"false"`), `federation_memo_type` (`"text"` | `"id"` | `"hash"` | `""`), and `federation_memo`.
 
 ### When a memo is mandatory
 
