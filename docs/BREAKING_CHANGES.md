@@ -450,3 +450,9 @@ No output, permission, pause/freeze, or dry-run semantics change. Consumers shou
 ## Job Summary size policy (Issue #861)
 
 Job Summary markdown is limited to 1 MiB of UTF-8 data. TrustBridge keeps the compact overview ahead of the verbose JSON artifact, removes lower-priority detail first, and then applies a visible line-safe soft-fail truncation notice. This does not change the action conclusion or validation outputs.
+
+---
+
+## Checklist label keys
+
+The onboarding-checklist keys `Fund account`, `Verify XLM balance`, `trustline` and the trustline label affixes `Add ` / ` trustline` (`src/markdown.ts`) are a public comment contract (see [COMMENT_GUIDE](COMMENT_GUIDE.md#checklist-label-keys-issue-1054)). Renaming or removing any of them is a **breaking change** requiring a MAJOR version bump, a migration note here, and an update of `__tests__/fixtures/checklist-label-keys.golden.json`.

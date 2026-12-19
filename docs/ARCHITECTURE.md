@@ -205,6 +205,23 @@ Errors are classified as **retryable** vs **terminal** to avoid masking real pro
 repeated open notification does not reset the start time; closing an already
 closed circuit records nothing. The injected clock keeps tests deterministic.
 
+### SSRF blocked ranges (Issue #1055)
+
+`SSRF_BLOCKED_RANGES` (regex, matched against the normalized and raw host) and `SSRF_BLOCKED_IPV4_CIDRS` (numeric, evaluated on canonical dotted-quad) in `src/ssrf.ts` are pinned by `__tests__/fixtures/ssrf-blocked-ranges.golden.json`. Removing or loosening an entry needs a reviewed change to that golden file and this table.
+
+| Class | Entries |
+|-------|---------|
+| Loopback | `127.0.0.0/8`, `::1` (also `0:0:0:0:0:0:0:1`), `localhost`, `*.localhost` |
+| Unspecified | `0.0.0.0/8` |
+| RFC1918 private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` |
+| Carrier-grade NAT | `100.64.0.0/10` |
+| Link-local | `169.254.0.0/16` (includes the cloud metadata IP `169.254.169.254`), `fe80::/10` |
+| Cloud metadata hostnames | `metadata.google.internal`, `metadata`, `instance-data`, `instance-data.ec2.internal` |
+| IETF / benchmarking | `192.0.0.0/24`, `198.18.0.0/15` |
+| Multicast / reserved | `224.0.0.0/4`, `240.0.0.0/4` |
+| IPv6 ULA | `fc00::/7` |
+| IPv4-mapped IPv6 | `::ffff:127.*`, `::ffff:` + RFC1918 / `169.254.*` |
+
 ### Horizon error spans
 
 When tracing is enabled (`OTEL_TRACES_ENABLED=true`), every non-2xx Horizon response — including the `404` unfunded path and each retried `429`/`5xx` attempt — records one `ERROR` span named `horizon.http_error` via `recordHorizonHttpError` in `src/tracing.ts` (Issue #913). The span is recorded in `fetchOnce` **before** the response body is read.
@@ -222,7 +239,7 @@ When tracing is enabled (`OTEL_TRACES_ENABLED=true`), every non-2xx Horizon resp
 | `horizon.latency_ms` | `412` | Attempt latency |
 | `error.type` | `HorizonError` | |
 
-The span `error` (and the OTLP status message) is always `Horizon request failed (<status>)`.
+The span `error` (and the OTLP status message) is always `Horizon request failed (<status>)`. `horizonErrorSpanAttributes(err)` (used for generic spans) is a strict subset of the table above (`error.type`, `http.response.status_code`, `horizon.status_class`, `horizon.retryable`); it never copies the error message, response body, query string or any G-/C-address (Issue #1059).
 
 The same rule applies to the generic wrappers: `withSpan`, `withSpanSync`, `withHorizonSpan` and `traceHorizonFetch` record `safeSpanErrorMessage(err)` instead of the raw message. For a `HorizonError` with status `>= 400` that is the status-only message above (the raw message embeds the Horizon `detail`, or the account id for a `404`). Any other error message goes through `redactString`, so addresses, JWTs and secret assignments are masked. `withHorizonSpan` also adds `error.type`, `http.response.status_code`, `horizon.status_class` and `horizon.retryable` on failure. `__tests__/tracing-horizon-errors.test.ts` locks the attribute set.
 

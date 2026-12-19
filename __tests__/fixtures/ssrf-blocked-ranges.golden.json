@@ -1,0 +1,122 @@
+{
+  "_comment": "Golden SSRF blocklist (Issue #1055). Removing or loosening an entry reopens runner/cloud-metadata access and needs a reviewed change plus a docs/ARCHITECTURE.md table update.",
+  "SSRF_BLOCKED_RANGES": [
+    {
+      "name": "loopback",
+      "source": "^127\\.|^::1$|^localhost$",
+      "flags": "i"
+    },
+    {
+      "name": "private_10",
+      "source": "^10\\.",
+      "flags": ""
+    },
+    {
+      "name": "private_172",
+      "source": "^172\\.(1[6-9]|2[0-9]|3[01])\\.",
+      "flags": ""
+    },
+    {
+      "name": "private_192",
+      "source": "^192\\.168\\.",
+      "flags": ""
+    },
+    {
+      "name": "link_local_169",
+      "source": "^169\\.254\\.",
+      "flags": ""
+    },
+    {
+      "name": "multicast",
+      "source": "^224\\.|^225\\.|^226\\.|^227\\.|^228\\.|^229\\.|^230\\.|^231\\.|^232\\.|^233\\.|^234\\.|^235\\.|^236\\.|^237\\.|^238\\.|^239\\.",
+      "flags": ""
+    },
+    {
+      "name": "reserved_240",
+      "source": "^240\\.",
+      "flags": ""
+    },
+    {
+      "name": "ipv6_link_local",
+      "source": "^fe80:",
+      "flags": "i"
+    },
+    {
+      "name": "ipv6_mapped_loopback",
+      "source": "^::ffff:127\\.",
+      "flags": "i"
+    },
+    {
+      "name": "ipv6_mapped_private",
+      "source": "^::ffff:(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|169\\.254\\.)",
+      "flags": "i"
+    },
+    {
+      "name": "ipv6_ula",
+      "source": "^f[cd][0-9a-f]{2}:",
+      "flags": "i"
+    },
+    {
+      "name": "ipv6_loopback_full",
+      "source": "^0{0,4}:0{0,4}:0{0,4}:0{0,4}:0{0,4}:0{0,4}:0{0,4}:0*1$",
+      "flags": "i"
+    }
+  ],
+  "SSRF_BLOCKED_IPV4_CIDRS": [
+    [
+      "0.0.0.0",
+      8,
+      "unspecified"
+    ],
+    [
+      "10.0.0.0",
+      8,
+      "private_10"
+    ],
+    [
+      "100.64.0.0",
+      10,
+      "carrier_grade_nat"
+    ],
+    [
+      "127.0.0.0",
+      8,
+      "loopback"
+    ],
+    [
+      "169.254.0.0",
+      16,
+      "link_local_169"
+    ],
+    [
+      "172.16.0.0",
+      12,
+      "private_172"
+    ],
+    [
+      "192.0.0.0",
+      24,
+      "ietf_protocol_assignments"
+    ],
+    [
+      "192.168.0.0",
+      16,
+      "private_192"
+    ],
+    [
+      "198.18.0.0",
+      15,
+      "benchmarking"
+    ],
+    [
+      "224.0.0.0",
+      4,
+      "multicast"
+    ],
+    [
+      "240.0.0.0",
+      4,
+      "reserved_240"
+    ]
+  ]
+}

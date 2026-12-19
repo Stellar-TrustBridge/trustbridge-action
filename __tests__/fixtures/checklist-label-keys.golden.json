@@ -1,0 +1,12 @@
+{
+  "_comment": "Golden checklist contract (Issue #1054). Changing any value is a BREAKING CHANGE: update docs/COMMENT_GUIDE.md and docs/BREAKING_CHANGES.md in the same PR.",
+  "CHECKLIST_FUND_KEY": "Fund account",
+  "CHECKLIST_RESERVE_KEY": "Verify XLM balance",
+  "CHECKLIST_LABEL_KEYS": [
+    "Fund account",
+    "Verify XLM balance"
+  ],
+  "CHECKLIST_TRUSTLINE_LABEL_PREFIX": "Add ",
+  "CHECKLIST_TRUSTLINE_LABEL_SUFFIX": " trustline",
+  "CHECKLIST_TRUSTLINE_KEY": "trustline"
+}

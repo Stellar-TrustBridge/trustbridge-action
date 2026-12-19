@@ -393,6 +393,19 @@ Behaviour for edge inputs: a `NaN`, infinite or negative count renders as `0`, a
 
 `isBotCommentAuthor` (`src/comment.ts`) ignores `issue_comment` events authored by bots so the Action never loops on, or edits, automation comments. A comment counts as a bot's when `comment.user.type === "Bot"` **or** the login ends in `[bot]` (case-insensitive). A human login that merely ends in `bot` (for example `robobot`), has `[bot]` elsewhere in the name, or a payload without `comment.user` is **not** a bot. Behaviour is covered in `__tests__/comment-marker-collision.test.ts`.
 
+## Checklist label keys (Issue #1054)
+
+Downstream parsers read readiness from the onboarding checklist, so these keys are part of the comment contract. They are pinned by `__tests__/fixtures/checklist-label-keys.golden.json` and `__tests__/markdown.test.ts`; a change that is not reflected here **and** in [BREAKING_CHANGES.md](BREAKING_CHANGES.md#checklist-label-keys) fails CI.
+
+| Constant (`src/markdown.ts`) | Value |
+|------------------------------|-------|
+| `CHECKLIST_FUND_KEY` | `Fund account` |
+| `CHECKLIST_RESERVE_KEY` | `Verify XLM balance` |
+| `CHECKLIST_LABEL_KEYS` | `Fund account`, `Verify XLM balance` |
+| `CHECKLIST_TRUSTLINE_LABEL_PREFIX` | `Add ` |
+| `CHECKLIST_TRUSTLINE_LABEL_SUFFIX` | ` trustline` |
+| `CHECKLIST_TRUSTLINE_KEY` | `trustline` |
+
 ## Marker format stability
 
 Wave issues often carry comments from several bots, such as the Drips Wave

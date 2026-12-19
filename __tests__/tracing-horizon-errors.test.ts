@@ -209,3 +209,69 @@ describe('helpers', () => {
     expect(String(span.attributes['horizon.url'])).not.toContain(ADDRESS);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1059 — horizonErrorSpanAttributes
+// ---------------------------------------------------------------------------
+import { horizonErrorSpanAttributes } from '../src/tracing';
+
+describe('horizonErrorSpanAttributes (Issue #1059)', () => {
+  const CONTRACT = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+  const leaky = (status: number, retryable?: boolean): HorizonError => {
+    const err = new HorizonError(
+      `Horizon request failed (${status}): ${SECRET_DETAIL} ${CONTRACT} https://h.example/accounts/${ADDRESS}?cursor=abc&token=s3cr3t ${'x'.repeat(5000)}`,
+      status,
+      retryable,
+    );
+    return err;
+  };
+
+  it.each([
+    [400, '4xx'],
+    [404, '4xx'],
+    [429, '4xx'],
+    [500, '5xx'],
+    [503, '5xx'],
+    [0, 'transport'],
+    [408, 'transport'],
+    [302, 'other'],
+  ])('maps status %i to class %s', (status, cls) => {
+    const attrs = horizonErrorSpanAttributes(leaky(status));
+    expect(attrs['http.response.status_code']).toBe(status);
+    expect(attrs['horizon.status_class']).toBe(cls);
+    expect(attrs['error.type']).toBe('HorizonError');
+  });
+
+  it('reports retryability as a strict boolean', () => {
+    expect(horizonErrorSpanAttributes(leaky(503, true))['horizon.retryable']).toBe(true);
+    expect(horizonErrorSpanAttributes(leaky(400, false))['horizon.retryable']).toBe(false);
+    expect(horizonErrorSpanAttributes(leaky(400))['horizon.retryable']).toBe(false);
+  });
+
+  it('only emits keys listed in HORIZON_HTTP_ERROR_SPAN_ATTRIBUTES', () => {
+    for (const err of [leaky(400), leaky(503, true), new Error('boom'), 'string', null]) {
+      for (const key of Object.keys(horizonErrorSpanAttributes(err))) {
+        expect(HORIZON_HTTP_ERROR_SPAN_ATTRIBUTES as readonly string[]).toContain(key);
+      }
+    }
+  });
+
+  it('never includes the message, response body, query strings or G-/C-addresses, and stays small despite a huge message', () => {
+    const serialized = JSON.stringify(horizonErrorSpanAttributes(leaky(400)));
+    for (const forbidden of [ADDRESS, CONTRACT, 'GBSECRET', 'cursor=abc', 's3cr3t', '1234.5678', 'Horizon request failed', 'xxxxxxxx', 'https://']) {
+      expect(serialized).not.toContain(forbidden);
+    }
+    expect(serialized.length).toBeLessThan(200);
+  });
+
+  it('non-Horizon errors yield only error.type (no message, even for an address-bearing one)', () => {
+    expect(horizonErrorSpanAttributes(new TypeError(`bad ${ADDRESS}`))).toEqual({ 'error.type': 'TypeError' });
+    expect(horizonErrorSpanAttributes('plain')).toEqual({ 'error.type': 'Error' });
+    expect(horizonErrorSpanAttributes(undefined)).toEqual({ 'error.type': 'Error' });
+  });
+
+  it('safeSpanErrorMessage rebuilds the message from the status alone and masks addresses elsewhere', () => {
+    expect(safeSpanErrorMessage(leaky(400))).toBe('Horizon request failed (400)');
+    expect(safeSpanErrorMessage(new Error(`oops ${ADDRESS}`))).not.toContain(ADDRESS);
+  });
+});
