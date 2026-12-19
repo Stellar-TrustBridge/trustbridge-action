@@ -24,6 +24,9 @@ on:
       stellar_address:
         description: 'Stellar G-address to validate'
         required: true
+      issue_number:
+        description: 'Issue or PR number to comment on (optional)'
+        required: false
 
 jobs:
   resolve-address:

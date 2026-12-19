@@ -73,11 +73,14 @@ jobs:
     needs: check-gate-labels
     if: needs.check-gate-labels.outputs.bounty_present == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      account_funded: ${{ steps.bounty.outputs.account_funded }}
     permissions:
       issues: write
       contents: read
     steps:
       - name: TrustBridge — bounty (high reserve)
+        id: bounty
         uses: Stellar-TrustBridge/trustbridge-action@07b97d28d482a18d277285f980dd5d7206673eb5 # v1.4.0 — see note in trustbridge-label-gate.yml
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

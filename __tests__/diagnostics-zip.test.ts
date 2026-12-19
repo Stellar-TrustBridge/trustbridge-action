@@ -12,6 +12,11 @@ import {
   buildZip,
   crc32,
   DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES,
+  DIAGNOSTICS_ZIP_MAX_BYTES_CEILING,
+  DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES,
+  DIAGNOSTICS_ZIP_MAX_LINE_CHARS,
+  DIAGNOSTICS_ZIP_MIN_BYTES,
+  DIAGNOSTICS_ZIP_REASONS,
   DIAGNOSTICS_ZIP_MANIFEST_SCHEMA,
   DiagnosticsConfig,
   DiagnosticsInputSnapshot,
@@ -314,3 +319,120 @@ describe('writeDiagnosticsZip', () => {
     expect(result.message).not.toContain('ghp_');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1060 — size-ceiling and per-entry truncation boundaries
+// ---------------------------------------------------------------------------
+describe('size bounds (Issue #1060)', () => {
+  it('accepts exactly the minimum and the ceiling', () => {
+    expect(parseDiagnosticsZipMaxBytes(String(DIAGNOSTICS_ZIP_MIN_BYTES))).toEqual({ ok: true, value: DIAGNOSTICS_ZIP_MIN_BYTES });
+    expect(parseDiagnosticsZipMaxBytes(String(DIAGNOSTICS_ZIP_MAX_BYTES_CEILING))).toEqual({ ok: true, value: DIAGNOSTICS_ZIP_MAX_BYTES_CEILING });
+  });
+
+  it('rejects one byte below the minimum and one above the ceiling, reporting the bounds', () => {
+    for (const value of [DIAGNOSTICS_ZIP_MIN_BYTES - 1, DIAGNOSTICS_ZIP_MAX_BYTES_CEILING + 1]) {
+      const result = parseDiagnosticsZipMaxBytes(String(value));
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.message).toContain(String(DIAGNOSTICS_ZIP_MIN_BYTES));
+        expect(result.message).toContain(String(DIAGNOSTICS_ZIP_MAX_BYTES_CEILING));
+        expect(result.message).toContain(`got ${value}`);
+      }
+    }
+  });
+
+  it('keeps the documented constants ordered', () => {
+    expect(DIAGNOSTICS_ZIP_MIN_BYTES).toBeLessThan(DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES);
+    expect(DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES).toBeLessThan(DIAGNOSTICS_ZIP_MAX_BYTES_CEILING);
+    expect(DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES).toBeLessThan(DIAGNOSTICS_ZIP_DEFAULT_MAX_BYTES);
+  });
+});
+
+describe('per-entry truncation (Issue #1060)', () => {
+  const MARKER = '[truncated by trustbridge-action]';
+  /** Text of exactly `bytes` ASCII bytes made of short lines (so line bounding never kicks in). */
+  const textOfBytes = (bytes: number): string => {
+    const line = `${'x'.repeat(99)}\n`;
+    return (line.repeat(Math.ceil(bytes / 100))).slice(0, bytes);
+  };
+  const build = (content: string) => {
+    const { zip } = buildDiagnosticsZip({ config: config(), extraFiles: [{ name: 'log.txt', content }], maxBytes: DIAGNOSTICS_ZIP_MAX_BYTES_CEILING });
+    const files = readZip(zip);
+    const manifest = JSON.parse(files.get('manifest.json')!.toString());
+    return { entry: files.get('extra/log.txt')!, meta: manifest.files.find((f: { name: string }) => f.name === 'extra/log.txt') };
+  };
+
+  it('keeps an entry exactly at the cap untouched', () => {
+    const { entry, meta } = build(textOfBytes(DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES));
+    expect(entry.length).toBe(DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES);
+    expect(entry.toString()).not.toContain(MARKER);
+    expect(meta.truncated).toBe(false);
+  });
+
+  it('truncates an entry one byte over the cap, with a marker, within the cap', () => {
+    const { entry, meta } = build(textOfBytes(DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES + 1));
+    expect(entry.length).toBeLessThanOrEqual(DIAGNOSTICS_ZIP_MAX_ENTRY_BYTES);
+    expect(entry.toString().endsWith(`${MARKER}\n`)).toBe(true);
+    expect(meta.truncated).toBe(true);
+  });
+
+  it('cuts over-long lines at the line cap with a marker and keeps short lines intact', () => {
+    const atCap = 'a'.repeat(DIAGNOSTICS_ZIP_MAX_LINE_CHARS);
+    const over = 'b'.repeat(DIAGNOSTICS_ZIP_MAX_LINE_CHARS + 1);
+    const text = build(`short\n${atCap}\n${over}\n`).entry.toString().split('\n');
+    expect(text[0]).toBe('short');
+    expect(text[1]).toBe(atCap);
+    expect(text[2]).toBe(`${'b'.repeat(DIAGNOSTICS_ZIP_MAX_LINE_CHARS)}...[line truncated]`);
+  });
+
+  it('does not leak a secret hidden in an over-long line', () => {
+    const entry = build(`${SEED} ${'z'.repeat(5000)}\n`).entry.toString();
+    expect(entry).not.toContain(SEED);
+  });
+});
+
+describe('skip reasons come from DIAGNOSTICS_ZIP_REASONS (Issue #1060)', () => {
+  it('every reported reason is a registered one', () => {
+    const allowed = new Set<string>(Object.values(DIAGNOSTICS_ZIP_REASONS));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-diag-reasons-'));
+    try {
+      const base = { config: config(), workspaceRoot: dir, now: new Date('2026-01-01T00:00:00Z') };
+      const results = [
+        writeDiagnosticsZip({ ...base, outputPath: 'a.zip' }),
+        writeDiagnosticsZip({ ...base, outputPath: 'a.zip' }),
+        writeDiagnosticsZip({ ...base, outputPath: '../escape.zip' }),
+        writeDiagnosticsZip({ ...base, outputPath: 'b.txt' }),
+        writeDiagnosticsZip({ ...base, outputPath: 'c.zip', maxBytes: 200 }),
+        writeDiagnosticsZip({ ...base, outputPath: 'd.zip', extraFiles: [{ name: '../bad', content: 'x' }] }),
+      ];
+      expect(results.map((r) => r.reason)).toEqual(['written', 'unchanged', 'invalid_path', 'invalid_path', 'too_large', 'write_failed']);
+      for (const r of results) expect(allowed.has(r.reason)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('omitted optional files are listed in the manifest with the size_cap reason', () => {
+    const { zip, omitted } = buildDiagnosticsZip({
+      config: config(),
+      extraFiles: [{ name: 'big.txt', content: textOfBytesForOmit() }],
+      maxBytes: DIAGNOSTICS_ZIP_MIN_BYTES,
+    });
+    expect(omitted).toContain('extra/big.txt');
+    const manifest = JSON.parse(readZip(zip).get('manifest.json')!.toString());
+    expect(manifest.omitted).toContainEqual({ name: 'extra/big.txt', reason: 'size_cap' });
+    expect(zip.length).toBeLessThanOrEqual(DIAGNOSTICS_ZIP_MIN_BYTES);
+  });
+});
+
+/** Incompressible-ish text so the archive genuinely exceeds the minimum cap. */
+function textOfBytesForOmit(): string {
+  let x = 12345;
+  let out = '';
+  for (let i = 0; i < 20000; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    out += String.fromCharCode(97 + (x % 26));
+    if (i % 80 === 79) out += '\n';
+  }
+  return out;
+}

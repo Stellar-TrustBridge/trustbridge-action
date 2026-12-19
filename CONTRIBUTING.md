@@ -109,6 +109,19 @@ Do **not** disable or bypass redaction in production workflows. If you need to i
    - Test plan checklist
    - Links to related issues
 
+### Workflow linting (actionlint)
+
+`.github/workflows/workflow-security.yml` runs `actionlint` (pinned by SHA) over
+`.github/workflows/*.yml` **and** `docs/examples/*.yml` with `.actionlint.yaml`. Reproduce locally:
+
+```bash
+docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:1.7.12 \
+  -config-file .actionlint.yaml .github/workflows/*.yml docs/examples/*.yml
+```
+
+Fix findings where possible; if a finding is a genuine false positive, add a narrowly scoped,
+justified entry under `paths:` in `.actionlint.yaml` (never a blanket global ignore).
+
 ### PR checklist
 
 - [ ] Tests pass locally (`npm test`)
