@@ -27,6 +27,14 @@ results are not aborted or corrupted.
 Neither boundary is a true OS-level sandbox — see
 [Resource limits](#resource-limits) for what is and is not enforced.
 
+## Enabling the plugin runner
+
+The `use_plugin_runner` input (default `"false"`, accepts `"true"`/`"false"`) is
+reserved for switching the action to this pipeline. It is **not wired yet**:
+`src/index.ts` always calls `runAccountChecks`, so `"true"` has no effect. The
+runner is usable today only as a library. See
+[Reserved inputs](USAGE.md#reserved-inputs).
+
 ## Plugin contract
 
 A plugin implements the `Plugin` interface from `src/plugin.ts`. The runner

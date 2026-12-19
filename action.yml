@@ -503,10 +503,9 @@ inputs:
     default: ''
   dashboard_webhook_url:
     description: >-
-      Optional dashboard webhook URL (alias / Wave #38 harness input). When set,
-      TrustBridge POSTs a signed notification after every validation run.
-      Prefer webhook_url for production; this input remains for dry-run smoke
-      tests and backwards-compatible workflows.
+      Reserved dashboard webhook URL (alias / Wave #38 harness input). Accepted
+      for backwards compatibility but not currently read by the action: setting
+      it sends no notification. See docs/USAGE.md#reserved-inputs.
     required: false
     default: ''
   onboarding_checklist:
@@ -646,7 +645,9 @@ inputs:
   use_plugin_runner:
     description: >-
       Use the plugin-based check pipeline (runPlugins + core plugins)
-      instead of the monolith runAccountChecks. Default false. (Issue #198)
+      instead of the monolith runAccountChecks. Reserved: not currently read,
+      so "true" has no effect. Default false. (Issue #198)
+      See docs/USAGE.md#reserved-inputs.
     required: false
     default: "false"
 
@@ -1134,5 +1135,5 @@ outputs:
       docs/TROUBLESHOOTING.md#diagnostics-bundle.
 
 runs:
-  using: "node20"
+  using: "node24"
   main: "dist/index.js"

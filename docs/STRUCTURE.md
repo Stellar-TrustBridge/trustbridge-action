@@ -53,6 +53,14 @@ Plugins themselves live in `plugin.ts`, `pluginLoader.ts`, `pluginRunner.ts`,
 and `corePlugins.ts`; `snooze.ts` only decides *whether* a result is surfaced.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how both modules fit into the run.
 
+### Reachability check
+
+`__tests__/import-graph.test.ts` walks runtime imports from `src/index.ts` and
+fails if a module in `src/` is unreachable, since such code never ships in the
+action. Type-only imports do not count. Modules that are deliberately or
+currently unwired are listed, with a reason, in `UNREACHABLE_ALLOWLIST` in that
+file. Once a module is wired, remove its entry: stale entries also fail.
+
 ## Build output (dist/ bundle)
 
 The GitHub Action runtime requires a bundled and compiled entry point. The build

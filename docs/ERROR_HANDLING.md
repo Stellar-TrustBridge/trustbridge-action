@@ -246,7 +246,7 @@ Same retry policy as 429. Public Horizon occasionally returns 503 during mainten
 
 Default **15 seconds** per attempt. Network partitions or slow Horizon nodes trigger abort + retry.
 
-### Fetch stack (Node 20 / undici)
+### Fetch stack (Node 24 / undici)
 
 TrustBridge uses Node.js 20's built-in `fetch` API (backed by `undici`) for Horizon requests,
 with `node-fetch` as a compatibility layer. This means:
