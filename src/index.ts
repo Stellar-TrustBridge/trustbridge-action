@@ -91,6 +91,7 @@ import { validateContractAddress, clearSpans, getSpans } from './validation';
 import { readTrustbridgeConfig } from './configReader';
 import { RateBudgetTracker, RateBudgetExhaustedError } from './resilience';
 import { runStellarTomlCheck, DEFAULT_STELLAR_TOML_CACHE_TTL_MS, MAX_STELLAR_TOML_CACHE_TTL_MS } from './toml';
+import { sendWebhookNotification, type WebhookAuthMode } from './webhook';
 
 export type PostingMode = 'post' | 'dry-run' | 'off';
 export const VALID_POSTING_MODES: PostingMode[] = ['post', 'dry-run', 'off'];
@@ -717,6 +718,22 @@ export async function run(): Promise<void> {
   const projectStatusFail = core.getInput('project_status_fail') || '';
   const projectToken = core.getInput('project_token') || '';
   const reportOutputPath = core.getInput('report_output_path') || '';
+  const webhookUrl = (core.getInput('webhook_url') || '').trim();
+  const webhookSecret = core.getInput('webhook_secret') || '';
+  const webhookSecretPrevious = core.getInput('webhook_secret_previous') || '';
+  if (webhookSecret.trim()) core.setSecret(webhookSecret);
+  if (webhookSecretPrevious.trim()) core.setSecret(webhookSecretPrevious);
+  const webhookTimeoutMs = parseNumberInput(core.getInput('webhook_timeout_ms'), 5000, { min: 1 });
+  const webhookAuthModeRaw = (core.getInput('webhook_auth_mode') || 'hmac').trim().toLowerCase();
+  if (webhookAuthModeRaw !== 'hmac' && webhookAuthModeRaw !== 'oidc') {
+    throw new Error(
+      `Invalid webhook_auth_mode "${webhookAuthModeRaw}". Expected one of: hmac, oidc.`,
+    );
+  }
+  const webhookAuthMode: WebhookAuthMode = webhookAuthModeRaw;
+  const webhookOidcAudience =
+    (core.getInput('webhook_oidc_audience') || 'trustbridge-dashboard').trim() ||
+    'trustbridge-dashboard';
 
   // Create RateBudgetTracker if horizon_max_requests > 0
   const rateBudgetTracker = horizonMaxRequests > 0 ? new RateBudgetTracker(horizonMaxRequests) : undefined;
@@ -1394,6 +1411,43 @@ export async function run(): Promise<void> {
       assetCode: normalizedAsset.assetCode,
       homeDomainCheckMode,
     });
+  }
+
+  // Issue #1075 — deliver webhook notifications at the end of the run when
+  // webhook_url is configured, honouring posting_mode: dry-run and OIDC fail-closed mode.
+  if (webhookUrl) {
+    if (postingMode === 'dry-run') {
+      core.info('[TrustBridge] posting_mode is "dry-run" — skipping webhook delivery.');
+    } else {
+      const repository =
+        github.context.repo?.owner && github.context.repo?.repo
+          ? `${github.context.repo.owner}/${github.context.repo.repo}`
+          : process.env.GITHUB_REPOSITORY || '';
+      const payload = github.context.payload as {
+        issue?: { number?: number };
+        pull_request?: { number?: number };
+      };
+      const webhookIssueNumber =
+        issueNumberInput ?? payload?.issue?.number ?? payload?.pull_request?.number ?? null;
+
+      await sendWebhookNotification(
+        result,
+        stellarAddress,
+        {
+          webhookUrl,
+          webhookSecret: webhookSecret || undefined,
+          webhookSecretPrevious: webhookSecretPrevious || undefined,
+          timeoutMs: webhookTimeoutMs,
+          signal: jobController.signal,
+          authMode: webhookAuthMode,
+          oidcAudience: webhookOidcAudience,
+        },
+        repository,
+        webhookIssueNumber,
+        undefined,
+        snoozeExpired,
+      );
+    }
   }
 
   emitDiagnosticsZipOnce();

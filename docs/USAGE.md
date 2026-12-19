@@ -3477,7 +3477,7 @@ if (!result.allowed) {
 
 ## Dashboard webhook receiver contract (Issue #326)
 
-TrustBridge POSTs a signed JSON notification to `webhook_url` after every validation run. This section is the **action-side contract freeze** — everything described here is guaranteed by the code in `src/webhook.ts` and is covered by the golden fixture at `__tests__/fixtures/webhook-payload.json`.
+TrustBridge POSTs a signed JSON notification to `webhook_url` after every validation run (wired in `src/index.ts` via `sendWebhookNotification`, Issue #1075). Both `webhook_secret` and `webhook_secret_previous` are registered with `core.setSecret` before delivery, `posting_mode: dry-run` skips webhook delivery, and `webhook_auth_mode: oidc` fails closed via `core.setFailed` when an OIDC ID token cannot be minted. This section is the **action-side contract freeze** — everything described here is guaranteed by the code in `src/webhook.ts` and is covered by the golden fixture at `__tests__/fixtures/webhook-payload.json`.
 
 ### Enabling webhooks
 
