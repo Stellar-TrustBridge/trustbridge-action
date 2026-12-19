@@ -1,4 +1,5 @@
 import * as tls from 'tls';
+import * as net from 'net';
 import * as crypto from 'crypto';
 import { defaultCache, SimpleCache } from './cache';
 import { logger, redactHorizonUrl, redactStellarAddress, redactString, LogContext } from './logger';
@@ -251,7 +252,14 @@ export async function checkCertificatePin(
     // value, which an attacker cannot forge without the pinned private key.
     // Requiring a public chain on top would make pinning unusable for
     // private mirrors while adding no security once the pin is verified.
-    const socket = tls.connect({ host, port, servername: host, rejectUnauthorized: false }, () => {
+    const socket = tls.connect(
+      {
+        host,
+        port,
+        ...(net.isIP(host) === 0 ? { servername: host } : {}),
+        rejectUnauthorized: false,
+      },
+      () => {
       try {
         const cert = socket.getPeerCertificate();
         socket.destroy();
@@ -371,6 +379,8 @@ export interface FetchAccountOptions {
   secondaryHorizonUrl?: string;
   /** Optional SHA-256 TLS certificate fingerprint pin (Issue #303). */
   pinFingerprint?: string;
+  /** Optional override for {@link checkCertificatePin} (used in unit tests). */
+  checkPinFn?: (horizonUrl: string, expectedFingerprint: string) => Promise<void>;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -1057,6 +1067,28 @@ async function fetchAccountOnce(
   throw lastError ?? new HorizonError('Horizon request failed after retries', 0, true);
 }
 
+async function enforceCertificatePin(
+  targetUrl: string,
+  pinFingerprint: string,
+  checkPinFn: (horizonUrl: string, expectedFingerprint: string) => Promise<void>,
+): Promise<void> {
+  const trimmed = pinFingerprint.trim();
+  if (!trimmed) return;
+  const hexOnly = trimmed.replace(/[:\s]/g, '');
+  if (!/^[0-9a-fA-F]{64}$/.test(hexOnly)) {
+    throw new HorizonTlsError(
+      'Invalid horizon_pin_fingerprint: expected a 64-character SHA-256 hex fingerprint (colons optional).',
+    );
+  }
+  const parsed = new URL(targetUrl);
+  if (parsed.protocol !== 'https:') {
+    throw new HorizonTlsError(
+      `horizon_pin_fingerprint requires an https:// Horizon URL; refusing unpinned request to ${parsed.protocol}//.`,
+    );
+  }
+  await checkPinFn(targetUrl, trimmed);
+}
+
 export async function fetchAccount(
   horizonUrl: string,
   stellarAddress: string,
@@ -1156,8 +1188,11 @@ export async function fetchAccount(
 
   let primaryError: HorizonError | undefined;
   const circuitBreaker = options.circuitBreaker;
+  const pinFingerprint = options.pinFingerprint?.trim() || '';
+  const pinChecker = options.checkPinFn ?? checkCertificatePin;
 
   try {
+    await enforceCertificatePin(normalizedHorizonUrl, pinFingerprint, pinChecker);
     const result = await fetchAccountOnce(
       fetch,
       normalizedHorizonUrl,
@@ -1195,6 +1230,11 @@ export async function fetchAccount(
 
     return result.account;
   } catch (error) {
+    if (error instanceof HorizonPinMismatchError || error instanceof HorizonTlsError) {
+      // Never fall back to another host when TLS certificate pinning or TLS
+      // verification fails (Issue #1080).
+      throw error;
+    }
     if (error instanceof HorizonError) {
       primaryError = error;
       if (error.statusCode === 404) {
@@ -1262,6 +1302,7 @@ export async function fetchAccount(
   }));
 
   try {
+    await enforceCertificatePin(normalizedFallbackUrl, pinFingerprint, pinChecker);
     const fallbackResult = await fetchAccountOnce(
       fetch,
       normalizedFallbackUrl,

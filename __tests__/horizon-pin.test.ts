@@ -219,3 +219,126 @@ describe('Certificate pinning (Issue #303)', () => {
     expect(capturedPort).toBe(8443);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1080 — fetchAccount enforces horizon_pin_fingerprint on primary & fallback
+// ---------------------------------------------------------------------------
+import { fetchAccount, HorizonError } from '../src/horizon';
+
+describe('fetchAccount TLS certificate pin enforcement (Issue #1080)', () => {
+  const VALID_PIN =
+    'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
+  const ADDR = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+
+  it('happy path: invokes checkPinFn before fetching primary and succeeds when pin matches', async () => {
+    const checkPinFn = jest.fn().mockResolvedValue(undefined);
+    const fetchFn = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: ADDR, account_id: ADDR, balances: [] }),
+    });
+
+    const account = await fetchAccount('https://horizon.stellar.org', ADDR, {
+      cacheTtlMs: 0,
+      pinFingerprint: VALID_PIN,
+      checkPinFn,
+      fetchFn: fetchFn as unknown as Parameters<typeof fetchAccount>[2] extends { fetchFn?: infer F } ? F : never,
+    });
+
+    expect(account.id).toBe(ADDR);
+    expect(checkPinFn).toHaveBeenCalledTimes(1);
+    expect(checkPinFn).toHaveBeenCalledWith('https://horizon.stellar.org', VALID_PIN);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('enforces pin on fallback host too when primary fails with transient HTTP 503', async () => {
+    const checkPinFn = jest.fn().mockResolvedValue(undefined);
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, text: async () => 'unavailable' })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: ADDR, account_id: ADDR, balances: [] }),
+      });
+
+    await fetchAccount('https://horizon.stellar.org', ADDR, {
+      horizonUrlFallback: 'https://horizon-backup.stellar.org',
+      cacheTtlMs: 0,
+      maxRetries: 0,
+      pinFingerprint: VALID_PIN,
+      checkPinFn,
+      fetchFn: fetchFn as unknown as Parameters<typeof fetchAccount>[2] extends { fetchFn?: infer F } ? F : never,
+    });
+
+    expect(checkPinFn).toHaveBeenNthCalledWith(1, 'https://horizon.stellar.org', VALID_PIN);
+    expect(checkPinFn).toHaveBeenNthCalledWith(2, 'https://horizon-backup.stellar.org', VALID_PIN);
+  });
+
+  it('failure path: pin mismatch aborts immediately and NEVER falls back to an unpinned or secondary host', async () => {
+    const checkPinFn = jest
+      .fn()
+      .mockRejectedValue(
+        new HorizonPinMismatchError('TLS certificate fingerprint mismatch', VALID_PIN, 'FF:FF'),
+      );
+    const fetchFn = jest.fn();
+
+    await expect(
+      fetchAccount('https://horizon.stellar.org', ADDR, {
+        horizonUrlFallback: 'https://horizon-backup.stellar.org',
+        cacheTtlMs: 0,
+        maxRetries: 0,
+        pinFingerprint: VALID_PIN,
+        checkPinFn,
+        fetchFn: fetchFn as unknown as Parameters<typeof fetchAccount>[2] extends { fetchFn?: infer F } ? F : never,
+      }),
+    ).rejects.toThrow(HorizonPinMismatchError);
+
+    expect(checkPinFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('failure path: refuses non-HTTPS primary or fallback endpoints when pinFingerprint is configured', async () => {
+    const checkPinFn = jest.fn().mockResolvedValue(undefined);
+    const fetchFn = jest.fn().mockResolvedValue({ ok: false, status: 503, text: async () => 'down' });
+
+    await expect(
+      fetchAccount('http://horizon.internal:8000', ADDR, {
+        cacheTtlMs: 0,
+        pinFingerprint: VALID_PIN,
+        checkPinFn,
+        fetchFn: fetchFn as unknown as Parameters<typeof fetchAccount>[2] extends { fetchFn?: infer F } ? F : never,
+      }),
+    ).rejects.toThrow(HorizonTlsError);
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    // Primary HTTPS fails 503, fallback is unpinned HTTP — must be refused.
+    await expect(
+      fetchAccount('https://horizon.stellar.org', ADDR, {
+        horizonUrlFallback: 'http://horizon-fallback.internal:8000',
+        cacheTtlMs: 0,
+        maxRetries: 0,
+        pinFingerprint: VALID_PIN,
+        checkPinFn,
+        fetchFn: fetchFn as unknown as Parameters<typeof fetchAccount>[2] extends { fetchFn?: infer F } ? F : never,
+      }),
+    ).rejects.toThrow(HorizonError);
+  });
+
+  it('failure path: rejects malformed pinFingerprint before making any TLS or HTTP request', async () => {
+    const checkPinFn = jest.fn();
+    const fetchFn = jest.fn();
+
+    await expect(
+      fetchAccount('https://horizon.stellar.org', ADDR, {
+        cacheTtlMs: 0,
+        pinFingerprint: 'not-a-valid-sha256-pin',
+        checkPinFn,
+        fetchFn: fetchFn as unknown as Parameters<typeof fetchAccount>[2] extends { fetchFn?: infer F } ? F : never,
+      }),
+    ).rejects.toThrow(HorizonTlsError);
+
+    expect(checkPinFn).not.toHaveBeenCalled();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});

@@ -717,6 +717,7 @@ export async function run(): Promise<void> {
   const projectStatusFail = core.getInput('project_status_fail') || '';
   const projectToken = core.getInput('project_token') || '';
   const reportOutputPath = core.getInput('report_output_path') || '';
+  const horizonPinFingerprint = (core.getInput('horizon_pin_fingerprint') || '').trim();
 
   // Create RateBudgetTracker if horizon_max_requests > 0
   const rateBudgetTracker = horizonMaxRequests > 0 ? new RateBudgetTracker(horizonMaxRequests) : undefined;
@@ -867,6 +868,7 @@ export async function run(): Promise<void> {
     retryBaseDelayMs,
     retryMaxDelayMs,
     retryMaxTotalWaitMs,
+    pinFingerprint: horizonPinFingerprint || undefined,
     signal: jobController.signal,
   };
 
@@ -1057,6 +1059,7 @@ export async function run(): Promise<void> {
           maxRetries,
           retryBaseDelayMs,
           retryMaxDelayMs,
+          pinFingerprint: horizonPinFingerprint || undefined,
         },
         maxAddresses: batchMaxAddresses,
         // Issue #928: optional per-address deadline (0/empty disables it).

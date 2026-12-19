@@ -2612,9 +2612,11 @@ Key recommendations for cron runs:
 
 TrustBridge supports optional TLS certificate pinning for the Horizon endpoint.
 When `horizon_pin_fingerprint` is set to the SHA-256 fingerprint of the Horizon
-server's TLS certificate, TrustBridge performs a pre-flight TLS probe before
-each Horizon fetch. If the certificate fingerprint does not match, the action
-fails immediately with reason code `TLS_ERROR`.
+server's TLS certificate, TrustBridge enforces `checkCertificatePin` before
+every Horizon fetch (primary and fallback). Non-HTTPS Horizon URLs and malformed
+fingerprints are refused, a mismatch fails immediately with reason code
+`TLS_ERROR`, and TrustBridge never falls back to an unpinned host on pin or TLS
+failure (Issue #1080).
 
 ```yaml
 steps:

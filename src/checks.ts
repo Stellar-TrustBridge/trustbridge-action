@@ -1655,13 +1655,18 @@ export function horizonFailureResult(
     });
   }
 
+  const isTlsError =
+    /tls|certificate|fingerprint|pin mismatch/i.test(message);
+
   return {
     valid: false,
     reasonCode: waitBudgetExhausted
       ? "HORIZON_WAIT_BUDGET_EXHAUSTED"
-      : message.toLowerCase().includes("timed out") || message.toLowerCase().includes("timeout")
-        ? "HORIZON_TIMEOUT"
-        : "HORIZON_ERROR",
+      : isTlsError
+        ? "TLS_ERROR"
+        : message.toLowerCase().includes("timed out") || message.toLowerCase().includes("timeout")
+          ? "HORIZON_TIMEOUT"
+          : "HORIZON_ERROR",
     accountFunded: false,
     trustlineExists: false,
     xlmBalance: "unknown",
