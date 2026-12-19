@@ -1023,7 +1023,7 @@ with:
   horizon_timeout_ms: 20000
 ```
 
-- `debug_mode: true` enables extra action logs for troubleshooting.
+- `debug_mode: true` enables extra action logs for troubleshooting and allows `displayHorizonUrl()` (`src/horizon.ts`) to reveal configured Horizon mirror hostnames while still routing the URL through `redactHorizonUrl()` so embedded Stellar addresses (`G…`, `C…`, `M…`) and secret query parameters remain masked. When `debug_mode` is `false` (default), `displayHorizonUrl()` masks the hostname to scheme-only (`https://••• (set debug_mode: true to reveal)`).
 - `horizon_timeout_ms` controls Horizon request timeout in milliseconds.
 
 ## Snooze duration cap (Issue #962)

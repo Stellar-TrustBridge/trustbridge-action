@@ -2003,3 +2003,71 @@ describe('isTrustlineAuthorized / getTrustlineLimit (Issue #1058)', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1094 — displayHorizonUrl host masking and debug_mode reveal
+// ---------------------------------------------------------------------------
+import { displayHorizonUrl } from '../src/horizon';
+
+describe('displayHorizonUrl (Issue #1094)', () => {
+  const G_ADDR = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+  const C_ADDR = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+  const M_ADDR = 'MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABG2Q';
+
+  it('happy path: masks private Horizon hostnames to scheme-only when revealHost is false', () => {
+    const httpsMasked = displayHorizonUrl('https://internal-horizon.corp.example:8443/v1', false);
+    expect(httpsMasked).toBe('https://••• (set debug_mode: true to reveal)');
+    expect(httpsMasked).not.toContain('internal-horizon.corp.example');
+    expect(httpsMasked).not.toContain('8443');
+
+    const httpMasked = displayHorizonUrl('http://10.0.1.5:8000/accounts/' + G_ADDR, false);
+    expect(httpMasked).toBe('http://••• (set debug_mode: true to reveal)');
+    expect(httpMasked).not.toContain('10.0.1.5');
+    expect(httpMasked).not.toContain(G_ADDR);
+  });
+
+  it('reveals hostname when revealHost is true while still redacting embedded G-, C-, and M-addresses and secret query params', () => {
+    const plain = displayHorizonUrl('https://horizon-mirror.example.org', true);
+    expect(plain).toContain('https://horizon-mirror.example.org');
+
+    const withG = displayHorizonUrl(
+      `https://horizon-mirror.example.org/accounts/${G_ADDR}?api_key=super-secret-value`,
+      true,
+    );
+    expect(withG).toContain('horizon-mirror.example.org');
+    expect(withG).not.toContain(G_ADDR);
+    expect(withG).toContain('GAAA...AWHF');
+    expect(withG).not.toContain('super-secret-value');
+
+    const withC = displayHorizonUrl(`https://horizon-mirror.example.org/accounts/${C_ADDR}`, true);
+    expect(withC).toContain('horizon-mirror.example.org');
+    expect(withC).not.toContain(C_ADDR);
+    expect(withC).toContain('CAAA...D2KM');
+
+    const withM = displayHorizonUrl(`https://horizon-mirror.example.org/accounts/${M_ADDR}`, true);
+    expect(withM).toContain('horizon-mirror.example.org');
+    expect(withM).not.toContain(M_ADDR);
+    expect(withM).toContain('MAAA...BG2Q');
+  });
+
+  it('failure path: masks invalid and schemeless host:port URLs without leaking raw input or throwing when revealHost is false', () => {
+    const schemeless = displayHorizonUrl('internal-horizon.local:8000/secret-path', false);
+    expect(schemeless).toBe('••• (set debug_mode: true to reveal)');
+    expect(schemeless).not.toContain('internal-horizon.local');
+    expect(schemeless).not.toContain('secret-path');
+
+    const unparseable = displayHorizonUrl('not a valid url', false);
+    expect(unparseable).toBe('••• (set debug_mode: true to reveal)');
+  });
+
+  it('failure path: redacts embedded addresses on invalid URLs when revealHost is true', () => {
+    const revealed = displayHorizonUrl(`not a url /accounts/${G_ADDR}`, true);
+    expect(revealed).not.toContain(G_ADDR);
+    expect(revealed).toContain('GAAA...AWHF');
+  });
+
+  it('returns empty string unchanged for empty input regardless of revealHost', () => {
+    expect(displayHorizonUrl('', false)).toBe('');
+    expect(displayHorizonUrl('', true)).toBe('');
+  });
+});

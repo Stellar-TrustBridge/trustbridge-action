@@ -417,7 +417,10 @@ export function displayHorizonUrl(url: string, revealHost: boolean): string {
   }
   try {
     const parsed = new URL(url);
-    return `${parsed.protocol}//••• (set debug_mode: true to reveal)`;
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return `${parsed.protocol}//••• (set debug_mode: true to reveal)`;
+    }
+    return '••• (set debug_mode: true to reveal)';
   } catch {
     return '••• (set debug_mode: true to reveal)';
   }
