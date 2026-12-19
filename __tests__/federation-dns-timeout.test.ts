@@ -20,7 +20,9 @@ jest.mock('../src/ssrf', () => ({
 import {
   FEDERATION_DNS_TIMEOUT_MS,
   FEDERATION_HTTP_TIMEOUT_MS,
+  FEDERATION_MIN_TIMEOUT_MS,
   FEDERATION_MAX_TIMEOUT_MS,
+  normalizeFederationTimeout,
   resolveFederationAddress,
   resolveFederationTimeouts,
   resolveHostWithTimeout,
@@ -44,6 +46,56 @@ function loggedCodes(): string[] {
 beforeEach(() => {
   fetchSSRFSafe.mockReset();
   warnSpy.mockClear();
+});
+
+describe('normalizeFederationTimeout (Issue #1061)', () => {
+  it('returns fallback without warning for undefined and null', () => {
+    expect(normalizeFederationTimeout(undefined, FEDERATION_DNS_TIMEOUT_MS, 'dnsTimeoutMs')).toBe(
+      FEDERATION_DNS_TIMEOUT_MS,
+    );
+    expect(normalizeFederationTimeout(null, FEDERATION_HTTP_TIMEOUT_MS, 'httpTimeoutMs')).toBe(
+      FEDERATION_HTTP_TIMEOUT_MS,
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('accepts boundary values (min=1ms and max=60000ms) and floors valid fractional numbers without warning', () => {
+    expect(normalizeFederationTimeout(FEDERATION_MIN_TIMEOUT_MS, FEDERATION_DNS_TIMEOUT_MS, 'dnsTimeoutMs')).toBe(1);
+    expect(normalizeFederationTimeout(FEDERATION_MAX_TIMEOUT_MS, FEDERATION_HTTP_TIMEOUT_MS, 'httpTimeoutMs')).toBe(
+      60_000,
+    );
+    expect(normalizeFederationTimeout(2500.9, FEDERATION_DNS_TIMEOUT_MS, 'dnsTimeoutMs')).toBe(2500);
+    expect(normalizeFederationTimeout(1.99, FEDERATION_HTTP_TIMEOUT_MS, 'httpTimeoutMs')).toBe(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['zero', 0],
+    ['negative integer', -100],
+    ['sub-millisecond fraction (< 1)', 0.5],
+    ['above maximum', FEDERATION_MAX_TIMEOUT_MS + 1],
+    ['NaN', Number.NaN],
+    ['positive Infinity', Number.POSITIVE_INFINITY],
+    ['negative Infinity', Number.NEGATIVE_INFINITY],
+    ['numeric string', '5000'],
+    ['boolean', true],
+    ['object', { ms: 5000 }],
+  ])('falls back to default and logs INVALID_TIMEOUT warning for %s (%p)', (_label, invalidValue) => {
+    warnSpy.mockClear();
+    const result = normalizeFederationTimeout(invalidValue, FEDERATION_DNS_TIMEOUT_MS, 'dnsTimeoutMs');
+    expect(result).toBe(FEDERATION_DNS_TIMEOUT_MS);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0][0]).toContain('dnsTimeoutMs');
+    expect(warnSpy.mock.calls[0][1]).toEqual({ component: 'federation', code: 'INVALID_TIMEOUT' });
+  });
+
+  it('includes the httpTimeoutMs parameter name in INVALID_TIMEOUT warnings', () => {
+    const result = normalizeFederationTimeout(0, FEDERATION_HTTP_TIMEOUT_MS, 'httpTimeoutMs');
+    expect(result).toBe(FEDERATION_HTTP_TIMEOUT_MS);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0][0]).toContain('httpTimeoutMs');
+    expect(loggedCodes()).toEqual(['INVALID_TIMEOUT']);
+  });
 });
 
 describe('resolveFederationTimeouts', () => {

@@ -46,6 +46,9 @@ export const FEDERATION_DNS_TIMEOUT_MS = 5_000;
 /** Default HTTP request timeout for each federation fetch (10 seconds). */
 export const FEDERATION_HTTP_TIMEOUT_MS = 10_000;
 
+/** Minimum positive integer timeout accepted for either federation timeout knob (1 ms). */
+export const FEDERATION_MIN_TIMEOUT_MS = 1;
+
 /** Upper bound accepted for either federation timeout knob (60 seconds). */
 export const FEDERATION_MAX_TIMEOUT_MS = 60_000;
 
@@ -87,11 +90,11 @@ export function normalizeFederationTimeout(
   if (
     typeof value !== 'number' ||
     !Number.isFinite(value) ||
-    value <= 0 ||
+    value < FEDERATION_MIN_TIMEOUT_MS ||
     value > FEDERATION_MAX_TIMEOUT_MS
   ) {
     logger.warn(
-      `Invalid federation ${name} ${JSON.stringify(value)}; expected a number in (0, ${FEDERATION_MAX_TIMEOUT_MS}]. Using default ${fallback}ms.`,
+      `Invalid federation ${name} ${JSON.stringify(value)}; expected a number in [${FEDERATION_MIN_TIMEOUT_MS}, ${FEDERATION_MAX_TIMEOUT_MS}]. Using default ${fallback}ms.`,
       { component: 'federation', code: 'INVALID_TIMEOUT' },
     );
     return fallback;

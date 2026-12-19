@@ -982,19 +982,22 @@ timeout**, and only then is the HTTPS request sent under a separate **HTTP
 timeout** — so a slow resolver can never consume the HTTP budget, and a slow
 server is never reported as a DNS failure.
 
-| Knob (`resolveFederationAddress(addr, options)`) | Default | Applies to |
-|---|---|---|
-| `dnsTimeoutMs` | `5000` (`FEDERATION_DNS_TIMEOUT_MS`) | Each host lookup (`stellar.toml` domain, federation server) |
-| `httpTimeoutMs` | `10000` (`FEDERATION_HTTP_TIMEOUT_MS`) | Each HTTPS fetch, measured after DNS has resolved |
-| `dnsLookup` | OS resolver (`defaultSSRFDnsLookup`) | Injectable resolver (tests, custom DNS) |
+| Knob (`resolveFederationAddress(addr, options)`) | Default | Minimum | Maximum | Applies to |
+|---|---|---|---|---|
+| `dnsTimeoutMs` | `5000` (`FEDERATION_DNS_TIMEOUT_MS`) | `1` (`FEDERATION_MIN_TIMEOUT_MS`) | `60000` (`FEDERATION_MAX_TIMEOUT_MS`) | Each host lookup (`stellar.toml` domain, federation server) |
+| `httpTimeoutMs` | `10000` (`FEDERATION_HTTP_TIMEOUT_MS`) | `1` (`FEDERATION_MIN_TIMEOUT_MS`) | `60000` (`FEDERATION_MAX_TIMEOUT_MS`) | Each HTTPS fetch, measured after DNS has resolved |
+| `dnsLookup` | OS resolver (`defaultSSRFDnsLookup`) | — | — | Injectable resolver (tests, custom DNS) |
 
-Values must be positive numbers no greater than `60000`
-(`FEDERATION_MAX_TIMEOUT_MS`); anything else falls back to the default and
-logs a warning with code `INVALID_TIMEOUT`. The resolved DNS answer is
-pinned into `fetchSSRFSafe`'s rebinding guard, so the SSRF check reuses it
-instead of resolving again inside the HTTP budget. Horizon requests
-(`horizon_timeout_ms`, `src/horizon.ts`) keep their own independent timeout
-and are unaffected.
+`normalizeFederationTimeout` validates both knobs against `[1, 60000]` ms
+(`FEDERATION_MIN_TIMEOUT_MS` to `FEDERATION_MAX_TIMEOUT_MS`): `undefined`/`null`
+silently use the default, valid fractional numbers `>= 1` are floored to whole
+milliseconds, and zero, sub-millisecond (`< 1`), negative, non-numeric,
+non-finite (`NaN`/`Infinity`), or above-maximum (`> 60000`) values fall back to
+the default and log a warning with code `INVALID_TIMEOUT`. The resolved DNS
+answer is pinned into `fetchSSRFSafe`'s rebinding guard, so the SSRF check
+reuses it instead of resolving again inside the HTTP budget. Horizon requests
+(`horizon_timeout_ms`, `src/horizon.ts`) keep their own independent timeout and
+are unaffected.
 
 | Code | Timeout that fired |
 |---|---|
