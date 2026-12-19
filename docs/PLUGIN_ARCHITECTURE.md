@@ -355,3 +355,20 @@ range with the API version exposed by the selected action release before
 initializing the plugin. It must fail closed with a stable diagnostic when
 there is no compatible version; it must never silently load against an
 incompatible major.
+
+---
+
+## Runtime wiring (`use_plugin_runner` & `trustbridge_plugins_path`, Issue #1079)
+
+When `use_plugin_runner: true` or `trustbridge_plugins_path` is non-empty,
+`run()` (`src/index.ts`) creates a fresh per-run `PluginRegistry`, registers
+the built-in `corePlugins`, loads comma-separated workspace-relative modules
+via `loadPluginsFromAllowlist()` (`src/pluginLoader.ts`), registers them with
+`registerExternalPlugins()` (failing closed on `reserved_id` or `duplicate_id`),
+and executes the pipeline through `runPlugins()` (`src/pluginRunner.ts`).
+
+Both the lexical guard (`validatePluginPath`) and the symlink guard
+(`validateRealpathInsideWorkspace`) enforce a separator-aware prefix check so
+sibling directories sharing the workspace name prefix (e.g. `/ws-evil` for
+workspace `/ws`) are rejected with `PluginLoadError` (`path_traversal`) before
+reading disk.

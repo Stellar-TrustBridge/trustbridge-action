@@ -167,9 +167,14 @@ function validatePluginPath(
   // Resolve the path to catch any `../` escapes
   const resolved = path.resolve(workspaceRoot, pluginPath);
   const normalized = path.normalize(resolved);
+  const normalizedRoot = path.normalize(path.resolve(workspaceRoot));
+  const rootWithSep = normalizedRoot.endsWith(path.sep)
+    ? normalizedRoot
+    : normalizedRoot + path.sep;
 
-  // Ensure resolved path is still within workspace
-  if (!normalized.startsWith(path.normalize(workspaceRoot))) {
+  // Ensure resolved path is strictly inside workspace (separator-aware so a
+  // sibling directory such as `/ws-evil` never matches `/ws`, Issue #1079).
+  if (normalized !== normalizedRoot && !normalized.startsWith(rootWithSep)) {
     return { valid: false, reason: 'Plugin path escapes workspaceRoot' };
   }
 
@@ -199,7 +204,12 @@ function validateRealpathInsideWorkspace(
     return { valid: false, reason: 'Realpath resolution failed (possible dangling symlink)' };
   }
 
-  const normalizedRoot = path.normalize(workspaceRoot);
+  let normalizedRoot: string;
+  try {
+    normalizedRoot = path.normalize(fs.realpathSync(workspaceRoot));
+  } catch {
+    normalizedRoot = path.normalize(workspaceRoot);
+  }
   const normalizedReal = path.normalize(realPath);
 
   // The real path must be the workspace root itself or inside it. Use a

@@ -91,6 +91,10 @@ import { validateContractAddress, clearSpans, getSpans } from './validation';
 import { readTrustbridgeConfig } from './configReader';
 import { RateBudgetTracker, RateBudgetExhaustedError } from './resilience';
 import { runStellarTomlCheck, DEFAULT_STELLAR_TOML_CACHE_TTL_MS, MAX_STELLAR_TOML_CACHE_TTL_MS } from './toml';
+import { PluginRegistry } from './plugin';
+import { corePlugins } from './corePlugins';
+import { loadPluginsFromAllowlist, registerExternalPlugins } from './pluginLoader';
+import { runPlugins } from './pluginRunner';
 
 export type PostingMode = 'post' | 'dry-run' | 'off';
 export const VALID_POSTING_MODES: PostingMode[] = ['post', 'dry-run', 'off'];
@@ -717,6 +721,11 @@ export async function run(): Promise<void> {
   const projectStatusFail = core.getInput('project_status_fail') || '';
   const projectToken = core.getInput('project_token') || '';
   const reportOutputPath = core.getInput('report_output_path') || '';
+  const usePluginRunner = parseBooleanInput(core.getInput('use_plugin_runner'), false);
+  const pluginsPathRaw = (core.getInput('trustbridge_plugins_path') || '').trim();
+  const allowedPluginPaths = pluginsPathRaw
+    ? pluginsPathRaw.split(',').map((entry) => entry.trim()).filter(Boolean)
+    : [];
 
   // Create RateBudgetTracker if horizon_max_requests > 0
   const rateBudgetTracker = horizonMaxRequests > 0 ? new RateBudgetTracker(horizonMaxRequests) : undefined;
@@ -842,6 +851,42 @@ export async function run(): Promise<void> {
     stellarTomlHashPin: stellarTomlHashPin || undefined,
   };
 
+  // Issue #1079 — build an isolated per-run PluginRegistry when use_plugin_runner
+  // is enabled or external plugins are allowlisted via trustbridge_plugins_path.
+  let pluginRegistry: PluginRegistry | undefined;
+  if (usePluginRunner || allowedPluginPaths.length > 0) {
+    pluginRegistry = new PluginRegistry();
+    for (const corePlugin of corePlugins) {
+      pluginRegistry.register(corePlugin);
+    }
+    if (allowedPluginPaths.length > 0) {
+      const workspaceRoot = process.env.GITHUB_WORKSPACE || process.cwd();
+      const externalPlugins = await loadPluginsFromAllowlist({
+        workspaceRoot,
+        allowedPluginPaths,
+        debugMode,
+      });
+      registerExternalPlugins(pluginRegistry, externalPlugins);
+    }
+  }
+
+  const evaluateAccount = (
+    account: Awaited<ReturnType<typeof fetchAccount>>,
+    issuerAccount: Awaited<ReturnType<typeof fetchHomeDomainIssuerAccount>> | undefined,
+  ): ValidationResult => {
+    if (pluginRegistry) {
+      return runPlugins(
+        {
+          account,
+          stellarAddress,
+          config: checkConfig,
+        },
+        pluginRegistry,
+      );
+    }
+    return runAccountChecks(account, checkConfig, issuerAccount);
+  };
+
   core.info(`Checking Stellar account ${stellarAddress} via ${horizonUrl}`);
 
   if (waitUntilFunded) {
@@ -894,7 +939,7 @@ export async function run(): Promise<void> {
     const issuerAccount = homeDomainCheckEnabled
       ? await fetchHomeDomainIssuerAccount(horizonUrl, normalizedAsset.assetIssuer, horizonOptions)
       : undefined;
-    result = runAccountChecks(account, checkConfig, issuerAccount);
+    result = evaluateAccount(account, issuerAccount);
 
     // Issue #709 — optional stellar.toml fetch layered on top of the on-chain
     // home_domain check. When stellar_toml_fetch_enabled is false the
@@ -1005,7 +1050,7 @@ export async function run(): Promise<void> {
             const issuerAccount = homeDomainCheckEnabled
               ? await fetchHomeDomainIssuerAccount(horizonUrl, normalizedAsset.assetIssuer, horizonOptions)
               : undefined;
-            result = runAccountChecks(fundedAccount, checkConfig, issuerAccount);
+            result = evaluateAccount(fundedAccount, issuerAccount);
           } catch (refetchErr) {
             logger.warn('Failed to re-fetch account after Friendbot funding', {
               component: 'index',

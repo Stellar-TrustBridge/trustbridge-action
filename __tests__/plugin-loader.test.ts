@@ -313,5 +313,24 @@ describe('pluginLoader', () => {
 
       expect(loaded.map((p) => p.id)).toEqual(['consumer/good']);
     });
+
+    it('rejects sibling-prefix directory escapes at the lexical guard (e.g. /ws-evil for /ws, Issue #1079)', async () => {
+      const workspaceRoot = makeWorkspace();
+      const parentDir = path.dirname(workspaceRoot);
+      const siblingDir = path.join(parentDir, `${path.basename(workspaceRoot)}-evil`);
+      fs.mkdirSync(siblingDir, { recursive: true });
+      try {
+        const siblingPluginPath = path.join(siblingDir, 'escape.cjs');
+        fs.writeFileSync(siblingPluginPath, pluginSource('evil/sibling'), 'utf8');
+
+        const relativeEscape = path.relative(workspaceRoot, siblingPluginPath);
+        await expect(loadPlugin(workspaceRoot, relativeEscape)).rejects.toMatchObject({
+          name: 'PluginLoadError',
+          reason: 'path_traversal',
+        });
+      } finally {
+        fs.rmSync(siblingDir, { recursive: true, force: true });
+      }
+    });
   });
 });
