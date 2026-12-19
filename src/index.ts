@@ -47,6 +47,7 @@ import {
   getRunnerLanguage,
   parseBooleanInput,
   parseNumberInput,
+  resolveMaintainerSkipInput,
   resolveReadyLabelInputs,
   resolveTraceSamplingRatio,
   listDeprecatedInputAliases,
@@ -56,6 +57,7 @@ import {
   parseNetworkInput,
   parseHomeDomainCheckModeInput,
 } from './inputs';
+import { isMaintainerActor, loadCodeowners } from './codeowners';
 import { negotiateLocale } from './i18n';
 import { configureTraceSampling } from './tracing';
 import { capSnoozeWindow } from './snooze';
@@ -522,6 +524,71 @@ export async function run(): Promise<void> {
     globalMetrics.recordJobOutcome('skipped');
     await writeJobSummary(globalMetrics.buildJobSummary(globalHorizonHistogram));
     return;
+  }
+
+  // Issue #241 / #448 / #1084: maintainer skip gate. Runs after milestone and
+  // required-label gates and before any Horizon traffic so maintainers listed
+  // in CODEOWNERS or maintainers_allowlist skip validation with MAINTAINER_SKIPPED.
+  const maintainerSkip = resolveMaintainerSkipInput(
+    core.getInput('skip_for_maintainers'),
+    core.getInput('skip_if_maintainer'),
+  );
+  if (maintainerSkip.conflict) {
+    core.warning(
+      `[TrustBridge] Conflicting inputs skip_for_maintainers and skip_if_maintainer; ` +
+        `using canonical skip_for_maintainers=${String(maintainerSkip.enabled)}.`,
+    );
+  }
+  if (maintainerSkip.enabled) {
+    const workspaceRoot = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
+    const codeownersPath = (core.getInput('codeowners_path') || '').trim();
+    if (codeownersPath) {
+      if (codeownersPath.includes('\0')) {
+        core.setFailed('Invalid codeowners_path: path must not contain NUL bytes.');
+        return;
+      }
+      const resolvedCodeowners = path.isAbsolute(codeownersPath)
+        ? path.resolve(codeownersPath)
+        : path.resolve(workspaceRoot, codeownersPath);
+      if (resolvedCodeowners === workspaceRoot || !resolvedCodeowners.startsWith(workspaceRoot + path.sep)) {
+        core.setFailed(
+          `Invalid codeowners_path "${codeownersPath}": must resolve inside the workspace (${workspaceRoot}).`,
+        );
+        return;
+      }
+    }
+
+    const actor = github.context.actor || process.env.GITHUB_ACTOR || '';
+    const maintainersAllowlist = (core.getInput('maintainers_allowlist') || '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const rawCodeownersToken = (
+      core.getInput('github_app_token') ||
+      core.getInput('github_token') ||
+      process.env.GITHUB_TOKEN ||
+      ''
+    ).trim();
+    const codeowners = await loadCodeowners({
+      workspaceRoot,
+      customPath: codeownersPath || undefined,
+      githubToken: rawCodeownersToken || undefined,
+      owner: github.context.repo?.owner,
+      repo: github.context.repo?.repo,
+    });
+
+    if (isMaintainerActor(actor, codeowners, maintainersAllowlist)) {
+      core.info(
+        `Actor "${actor}" is a maintainer (CODEOWNERS / maintainers_allowlist) — skipping validation (MAINTAINER_SKIPPED).`,
+      );
+      core.setOutput('ready', 'true');
+      core.setOutput('reason_code', 'MAINTAINER_SKIPPED');
+      validateActionOutput('checks_json', '[]');
+      core.setOutput('checks_json', '[]');
+      globalMetrics.recordJobOutcome('skipped');
+      await writeJobSummary(globalMetrics.buildJobSummary(globalHorizonHistogram));
+      return;
+    }
   }
 
   // Issue #901: reject unknown enum values (network, enforcement modes)
