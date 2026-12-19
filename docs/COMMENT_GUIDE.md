@@ -389,6 +389,10 @@ Behaviour for edge inputs: a `NaN`, infinite or negative count renders as `0`, a
 2. Put the count first so the number always reads first; the helper inserts it already formatted.
 3. Check 0, 1 and a large value in `__tests__/i18n.test.ts` (the `FIXTURES` table) before merging. French and Portuguese treat `0` as singular, so expect `0 actif a échoué`.
 
+## Bot comment authors (Issue #1046)
+
+`isBotCommentAuthor` (`src/comment.ts`) ignores `issue_comment` events authored by bots so the Action never loops on, or edits, automation comments. A comment counts as a bot's when `comment.user.type === "Bot"` **or** the login ends in `[bot]` (case-insensitive). A human login that merely ends in `bot` (for example `robobot`), has `[bot]` elsewhere in the name, or a payload without `comment.user` is **not** a bot. Behaviour is covered in `__tests__/comment-marker-collision.test.ts`.
+
 ## Marker format stability
 
 Wave issues often carry comments from several bots, such as the Drips Wave

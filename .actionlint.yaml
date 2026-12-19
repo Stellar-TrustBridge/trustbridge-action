@@ -31,3 +31,30 @@ ignore:
   # of an explicit `ref` in certain reusable-workflow scenarios.
   # Suppressed because the checkout is intentionally at the default HEAD.
   - 'job-needs'
+
+# Per-file suppressions (Issue #1053). actionlint runs over
+# .github/workflows/*.yml and docs/examples/*.yml (see workflow-security.yml);
+# every entry below is a justified, narrowly scoped exception.
+paths:
+  # Example snippets intentionally keep readable, unquoted shell for copy/paste;
+  # values are literals or step outputs, never user-controlled free text.
+  'docs/examples/**/*.yml':
+    ignore:
+      - 'SC2086'
+      - 'SC2012'
+      - 'SC2129'
+  # GitHub Issue Form template (not a workflow): it has no `on`/`jobs` and uses
+  # issue-form keys, so workflow syntax checks do not apply.
+  'docs/examples/wallet-issue-form.yml':
+    ignore:
+      - '"jobs" section is missing in workflow'
+      - '"on" section is missing in workflow'
+      - 'unexpected key ".*" for "workflow" section'
+  # `attempt` is a loop counter kept for readable log output of the retry loop.
+  '.github/workflows/dry-run.yml':
+    ignore:
+      - 'SC2034'
+  # The needles contain `$`/`%` literals that must NOT expand (single quotes are intended).
+  '.github/workflows/polinrider-security.yml':
+    ignore:
+      - 'SC2016'

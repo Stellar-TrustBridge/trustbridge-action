@@ -48,6 +48,9 @@ const EXPECTED_REASON_CODES = [
   'CONTRACT_DESTINATION_OK',
   'CONTRACT_NOT_FOUND',
   'RATE_LIMIT_EXHAUSTED',
+  // Webhook delivery codes (WebhookDeliveryResult.reason), Issue #1057.
+  'WEBHOOK_PAYLOAD_TRUNCATED',
+  'WEBHOOK_SIZE_LIMIT_EXCEEDED',
 ];
 
 // ── Locate docs/ERROR_HANDLING.md ───────────────────────────────────────────

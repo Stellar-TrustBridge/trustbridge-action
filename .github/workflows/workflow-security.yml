@@ -76,9 +76,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install actionlint
+        # rhysd/actionlint ships no GitHub Action; the documented install path is its
+        # download script. Both the script (full commit SHA of v1.7.12) and the
+        # binary version are pinned for supply-chain safety.
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
+
       - name: Run actionlint
-        # v1.7.12 — pinned to full commit SHA for supply-chain safety
-        uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca  # v1.7.12
-        with:
-          # Apply project-level suppression rules (SC2086, job-needs patterns).
-          flags: '-config-file .actionlint.yaml'
+        # Lints our workflows AND the example workflows consumers copy into
+        # their repos. Suppressions live in .actionlint.yaml (each justified).
+        run: ./actionlint -color -config-file .actionlint.yaml .github/workflows/*.yml docs/examples/*.yml

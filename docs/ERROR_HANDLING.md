@@ -65,6 +65,8 @@ code here will fail the build.
 | `RATE_LIMIT_EXHAUSTED` | `HorizonRateLimitError` · `src/horizon.ts` | No (budget exhausted) | Horizon returned HTTP 429 and all retry attempts were exhausted (or `retry_max_total_wait_ms` budget was exceeded). |
 | `PIN_MISMATCH` | `HorizonPinMismatchError` · `src/horizon.ts` | No | The Horizon TLS certificate fingerprint did not match `horizon_pin_fingerprint`. Not retried — a fingerprint mismatch means the certificate has changed or a MITM is present. Update `horizon_pin_fingerprint` or investigate the endpoint. (Issue #303) |
 | `LABEL_SKIP` | `skipWhenLabelResult` · `src/checks.ts` | n/a (skip, not failure) | A label configured in `skip_when_label` is present on the issue or PR, so all Horizon checks were skipped. No account state was determined. Remove the label or reconfigure `skip_when_label` to resume validation. |
+| `WEBHOOK_PAYLOAD_TRUNCATED` | `enforceWebhookPayloadSize` · `src/webhook.ts` | n/a (delivered) | A webhook body exceeded `WEBHOOK_MAX_BODY_BYTES` (900000); trailing `assets` / `result.checks` entries were dropped and the truncated body was delivered with `truncated: true`. Webhook delivery code (`WebhookDeliveryResult.reason`), not a run-level `reason_code`. |
+| `WEBHOOK_SIZE_LIMIT_EXCEEDED` | `enforceWebhookPayloadSize` · `src/webhook.ts` | No | The webhook body could not be reduced below `WEBHOOK_MAX_BODY_BYTES`, so delivery was refused and nothing was sent. Webhook delivery code (`WebhookDeliveryResult.reason`), not a run-level `reason_code`. |
 
 ### Notes
 
@@ -77,6 +79,12 @@ code here will fail the build.
 - Skip codes (`MILESTONE_GATE_SKIPPED`, `MAINTAINER_SKIPPED`, `LABEL_SKIP`) mean no checks ran. They are not validation failures, and `ready` differs between them (`false` for the milestone gate and label-skip, `true` for the maintainer skip). Branch on the code itself rather than assuming a skip implies failure.
 
 <!-- ERROR_CATALOG_END -->
+
+---
+
+## Structured log wrappers (Issue #1047)
+
+`logInfo`, `logWarning` and `logError` (`src/logger.ts`) always emit `reason_code` and `check` (falling back to `unknown` when blank), add `correlation_id` once `setLogCorrelationId` has been called (cleared by passing `undefined` or a blank string), and redact addresses and secrets in the message and context.
 
 ---
 
