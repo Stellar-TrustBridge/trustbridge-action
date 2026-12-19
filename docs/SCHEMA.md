@@ -503,6 +503,12 @@ stability and sensitivity contract above and that every emitted
 `partialFingerprints` bag stays SARIF 2.1.0 schema-valid
 (`schemas/sarif-schema-2.1.0.json`, Issue #679).
 
+`__tests__/sarif.test.ts` directly exercises `checkToSarifResult` (Issue #1097)
+to lock pass (`note`), fail (`error`), and override (`warning`) levels, rule-id
+mapping from check labels and `reasonCodeToRuleId`, and redaction of Stellar
+addresses (`G…`, `C…`, `M…`) in `message.text`, `artifactLocation.uri`, and
+`artifactLocation.description.text`.
+
 Run it with:
 
 ```

@@ -40,6 +40,7 @@ import type {
   ValidationResult,
 } from './checks';
 import { loadSarifJsonSchema, validateAgainstJsonSchema } from './sarifSchema';
+import { redactString } from './logger';
 
 export const SARIF_SCHEMA =
   'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json';
@@ -711,15 +712,15 @@ export function checkToSarifResult(
     ruleId,
     level,
     message: {
-      text: check.detail,
+      text: redactString(check.detail),
     },
     locations: [
       {
         physicalLocation: {
           artifactLocation: {
-            uri: horizonUrl,
+            uri: redactString(horizonUrl),
             description: {
-              text: `Stellar Horizon endpoint for account ${stellarAddress}`,
+              text: `Stellar Horizon endpoint for account ${redactString(stellarAddress)}`,
             },
           },
         },

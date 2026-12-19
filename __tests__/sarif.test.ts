@@ -16,16 +16,24 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   buildSarifDocument,
+  checkToSarifResult,
+  reasonCodeToRuleId,
   serialiseSarif,
   uploadSarifReport,
   SARIF_SCHEMA,
   SARIF_VERSION,
+  SARIF_FINGERPRINT_KEY,
   TOOL_NAME,
   TrustBridgeCheckOutcome,
   SarifDocument,
   SarifUploadFn,
   HOME_DOMAIN_RULE_ID,
   HOME_DOMAIN_HELP_URI,
+  CLAWBACK_ADVISORY_RULE_ID,
+  MILESTONE_GATE_RULE_ID,
+  RATE_BUDGET_RULE_ID,
+  CIRCUIT_OPEN_RULE_ID,
+  GENERIC_RULE_ID,
 } from '../src/sarif';
 import {
   ANNOTATION_SCHEMA_KEYWORDS,
@@ -381,5 +389,139 @@ describe('validateAgainstJsonSchema error cap (Issue #1049)', () => {
     const errors = validateAgainstJsonSchema(Array.from({ length: 30 }, () => badItems(30)), schema);
     expect(errors).toHaveLength(MAX_SARIF_SCHEMA_ERRORS);
     expect(errors[errors.length - 1]).toBe(SARIF_SCHEMA_TRUNCATION_MARKER);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #1097 — checkToSarifResult rule, level, location and redaction mapping
+// ---------------------------------------------------------------------------
+describe('checkToSarifResult (Issue #1097)', () => {
+  const CONTRACT_ADDR = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+
+  it('happy path: maps a passing check to note level with TB001 rule, location and fingerprint', () => {
+    const res = checkToSarifResult(
+      { label: 'Account funded', passed: true, detail: 'Account is funded and active.' },
+      'USDC',
+      PRIMARY_HORIZON,
+      TEST_ADDRESS,
+      undefined,
+      'SUCCESS',
+    );
+
+    expect(res.ruleId).toBe('TB001');
+    expect(res.level).toBe('note');
+    expect(res.message).toEqual({ text: 'Account is funded and active.' });
+    expect(res.properties).toEqual({
+      assetCode: 'USDC',
+      checkLabel: 'Account funded',
+      passed: true,
+    });
+
+    const locations = res.locations as Array<{
+      physicalLocation: { artifactLocation: { uri: string; description: { text: string } } };
+    }>;
+    expect(locations).toHaveLength(1);
+    expect(locations[0].physicalLocation.artifactLocation.uri).toBe(PRIMARY_HORIZON);
+    expect(locations[0].physicalLocation.artifactLocation.description.text).toBe(
+      'Stellar Horizon endpoint for account GAAA...AWHF',
+    );
+
+    const fingerprints = res.partialFingerprints as Record<string, string>;
+    expect(fingerprints[SARIF_FINGERPRINT_KEY]).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it.each([
+    ['Account funded', 'TB001'],
+    ['USDC trustline exists', 'TB002'],
+    ['XLM reserve met', 'TB003'],
+    ['Horizon availability', 'TB004'],
+    ['USDC trustline clawback enabled', 'TB005'],
+    ['Unrecognized custom check', GENERIC_RULE_ID],
+    ['', GENERIC_RULE_ID],
+  ])('maps failing check %j to error level under rule %s', (label, expectedRuleId) => {
+    const res = checkToSarifResult(
+      { label, passed: false, detail: `Failed: ${label}` },
+      'USDC',
+      PRIMARY_HORIZON,
+      TEST_ADDRESS,
+    );
+
+    expect(res.ruleId).toBe(expectedRuleId);
+    expect(res.level).toBe('error');
+    expect((res.properties as Record<string, unknown>).passed).toBe(false);
+  });
+
+  it('honours severityOverride for warning level and reason-code-derived rule IDs', () => {
+    const advisory = checkToSarifResult(
+      { label: 'USDC trustline clawback', passed: true, detail: 'Issuer may reclaim funds.' },
+      'USDC',
+      PRIMARY_HORIZON,
+      TEST_ADDRESS,
+      { level: 'warning', ruleId: CLAWBACK_ADVISORY_RULE_ID },
+      'CLAWBACK_ENABLED',
+    );
+    expect(advisory.ruleId).toBe(CLAWBACK_ADVISORY_RULE_ID);
+    expect(advisory.level).toBe('warning');
+
+    expect(reasonCodeToRuleId('MILESTONE_GATE_SKIPPED')).toBe(MILESTONE_GATE_RULE_ID);
+    expect(reasonCodeToRuleId('RATE_BUDGET_EXHAUSTED')).toBe(RATE_BUDGET_RULE_ID);
+    expect(reasonCodeToRuleId('CIRCUIT_OPEN')).toBe(CIRCUIT_OPEN_RULE_ID);
+    expect(reasonCodeToRuleId('UNKNOWN_REASON')).toBeUndefined();
+    expect(reasonCodeToRuleId(undefined)).toBeUndefined();
+
+    const rateBudgetRule = reasonCodeToRuleId('RATE_BUDGET_EXHAUSTED')!;
+    const budgetResult = checkToSarifResult(
+      { label: 'Horizon availability', passed: false, detail: 'Budget exhausted' },
+      'USDC',
+      PRIMARY_HORIZON,
+      TEST_ADDRESS,
+      { level: 'error', ruleId: rateBudgetRule },
+      'RATE_BUDGET_EXHAUSTED',
+    );
+    expect(budgetResult.ruleId).toBe(RATE_BUDGET_RULE_ID);
+    expect(budgetResult.level).toBe('error');
+
+    const circuitRule = reasonCodeToRuleId('CIRCUIT_OPEN')!;
+    const circuitResult = checkToSarifResult(
+      { label: 'Horizon availability', passed: false, detail: 'Circuit open' },
+      'USDC',
+      PRIMARY_HORIZON,
+      TEST_ADDRESS,
+      { level: 'error', ruleId: circuitRule },
+      'CIRCUIT_OPEN',
+    );
+    expect(circuitResult.ruleId).toBe(CIRCUIT_OPEN_RULE_ID);
+    expect((budgetResult.partialFingerprints as Record<string, string>)[SARIF_FINGERPRINT_KEY]).not.toBe(
+      (circuitResult.partialFingerprints as Record<string, string>)[SARIF_FINGERPRINT_KEY],
+    );
+  });
+
+  it('redacts Stellar G- and C-addresses in message text, location URI, and location description', () => {
+    const res = checkToSarifResult(
+      {
+        label: 'Account funded',
+        passed: false,
+        detail: `Account ${TEST_ADDRESS} missing trustline for contract ${CONTRACT_ADDR}`,
+      },
+      'USDC',
+      `${PRIMARY_HORIZON}/accounts/${TEST_ADDRESS}`,
+      TEST_ADDRESS,
+      undefined,
+      'ACCOUNT_NOT_FOUND',
+    );
+
+    const messageText = (res.message as { text: string }).text;
+    expect(messageText).not.toContain(TEST_ADDRESS);
+    expect(messageText).not.toContain(CONTRACT_ADDR);
+    expect(messageText).toContain('GAAA...AWHF');
+    expect(messageText).toContain('CAAA...D2KM');
+
+    const locations = res.locations as Array<{
+      physicalLocation: { artifactLocation: { uri: string; description: { text: string } } };
+    }>;
+    expect(locations[0].physicalLocation.artifactLocation.uri).not.toContain(TEST_ADDRESS);
+    expect(locations[0].physicalLocation.artifactLocation.uri).toContain('GAAA...AWHF');
+    expect(locations[0].physicalLocation.artifactLocation.description.text).not.toContain(TEST_ADDRESS);
+    expect(locations[0].physicalLocation.artifactLocation.description.text).toContain('GAAA...AWHF');
   });
 });
