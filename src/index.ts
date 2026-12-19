@@ -48,6 +48,7 @@ import {
   parseBooleanInput,
   parseNumberInput,
   resolveReadyLabelInputs,
+  resolveGitHubAuthToken,
   resolveTraceSamplingRatio,
   listDeprecatedInputAliases,
   detectInputConflicts,
@@ -720,7 +721,24 @@ export async function run(): Promise<void> {
 
   // Create RateBudgetTracker if horizon_max_requests > 0
   const rateBudgetTracker = horizonMaxRequests > 0 ? new RateBudgetTracker(horizonMaxRequests) : undefined;
-  const githubToken = core.getInput('github_token', { required: true });
+  const rawGithubToken = core.getInput('github_token') || '';
+  const rawGithubAppToken = core.getInput('github_app_token') || '';
+  if (rawGithubToken.trim()) {
+    core.setSecret(rawGithubToken);
+    if (rawGithubToken.trim() !== rawGithubToken) {
+      core.setSecret(rawGithubToken.trim());
+    }
+  }
+  if (rawGithubAppToken.trim()) {
+    core.setSecret(rawGithubAppToken);
+    if (rawGithubAppToken.trim() !== rawGithubAppToken) {
+      core.setSecret(rawGithubAppToken.trim());
+    }
+  }
+  const githubToken = resolveGitHubAuthToken({
+    githubToken: rawGithubToken,
+    githubAppToken: rawGithubAppToken,
+  });
 
   // SEP-0007 wallet deep links (Issue #44)
   const sep0007DeepLinks = parseBooleanInput(core.getInput('sep0007_deep_links'), false);

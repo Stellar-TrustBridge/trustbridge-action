@@ -77,10 +77,15 @@ describe('Action input JSON schema (Issue #103)', () => {
     expect(Object.keys(schemaProperties).length).toBeGreaterThan(0);
   });
 
-  it('schema marks github_token as required', () => {
-    const required = schema['required'] as string[] | undefined;
-    expect(required).toBeDefined();
-    expect(required).toContain('github_token');
+  it('schema requires either github_token or github_app_token via anyOf', () => {
+    const anyOf = schema['anyOf'] as Array<{ required?: string[] }> | undefined;
+    expect(anyOf).toBeDefined();
+    expect(anyOf).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ required: ['github_token'] }),
+        expect.objectContaining({ required: ['github_app_token'] }),
+      ]),
+    );
   });
 
   it('every action.yml input has a schema property (drift guard)', () => {

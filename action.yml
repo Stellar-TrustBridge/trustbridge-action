@@ -272,9 +272,10 @@ inputs:
       in the triggering comment's thread (under its top-level comment when
       the trigger is itself a reply, since Discussions allow one reply
       level), and the sticky comment is tracked per thread; `discussion`
-      events post a top-level comment (Issue #472). Omit or leave empty when running in a context where comment
-      posting is not required (outputs are still set).
-    required: true
+      events post a top-level comment (Issue #472). Optional when
+      github_app_token is supplied; either github_token or github_app_token
+      must be provided (Issue #1083).
+    required: false
   github_app_token:
     description: >-
       Optional pre-minted GitHub App installation token (e.g. from

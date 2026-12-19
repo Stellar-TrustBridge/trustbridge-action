@@ -300,8 +300,9 @@ describe('action.yml ↔ schemas/action-inputs.schema.json sync', () => {
     expect(actionInputs.size).toBeGreaterThanOrEqual(10);
   });
 
-  it('finds github_token as required:true in action.yml', () => {
-    expect(actionInputs.get('github_token')?.required).toBe(true);
+  it('finds github_token as required:false in action.yml (optional when github_app_token is supplied)', () => {
+    expect(actionInputs.get('github_token')?.required).toBe(false);
+    expect(actionInputs.get('github_app_token')?.required).toBe(false);
   });
 
   it('finds fail_on_missing as required:false in action.yml', () => {
@@ -382,7 +383,7 @@ describe('action.yml ↔ schemas/action-inputs.schema.json sync', () => {
 
   // ── 7. Well-known inputs have correct defaults ────────────────────────────
 
-  it('github_token has no default (required input)', () => {
+  it('github_token has no default (auth token supplied via github_token or github_app_token)', () => {
     const prop = schema.properties['github_token'] as { default?: string };
     expect(prop.default).toBeUndefined();
   });
@@ -438,11 +439,13 @@ describe('action.yml ↔ schemas/action-inputs.schema.json sync', () => {
     });
 
     it('detects a required:true input missing from schema required[]', () => {
+      const syntheticInputs = new Map(actionInputs);
+      syntheticInputs.set('synthetic_required_input', { required: true, hasDefault: false });
       const missing = findRequiredInputsMissingFromSchemaRequired(
-        actionInputs,
-        [], // empty schema required — github_token should be flagged
+        syntheticInputs,
+        [], // empty schema required — synthetic_required_input should be flagged
       );
-      expect(missing).toContain('github_token');
+      expect(missing).toContain('synthetic_required_input');
     });
 
     it('detects a schema required[] entry that is optional in action.yml', () => {

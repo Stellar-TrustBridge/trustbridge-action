@@ -5,13 +5,23 @@
   "description": "JSON Schema for trustbridge-action inputs. Mirrors action.yml. Use this schema to validate .trustbridge.yml config files or CI policy checks before runtime. See docs/SCHEMA.md for usage guidance.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "github_token"
+  "required": [],
+  "anyOf": [
+    {
+      "required": [
+        "github_token"
+      ]
+    },
+    {
+      "required": [
+        "github_app_token"
+      ]
+    }
   ],
   "properties": {
     "github_token": {
       "type": "string",
-      "description": "GitHub token used to post issue comments. Requires `issues: write` permission.",
+      "description": "GitHub token used to post issue comments. Requires `issues: write` permission. Optional when `github_app_token` is supplied.",
       "minLength": 1,
       "examples": [
         "${{ secrets.GITHUB_TOKEN }}"
