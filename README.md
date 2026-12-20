@@ -801,3 +801,6 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-770 -->
 - #770: Harden validation.ts for empty stellar_addresses JSON and oversized maps
+
+<!-- handsoff-issue-1161 -->
+- #1161: Raise branch coverage of markdown.ts from 89.91% to at least 85%
