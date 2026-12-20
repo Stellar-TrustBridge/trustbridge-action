@@ -6,6 +6,8 @@ version: '3.8'
 # Horizon API responses for local development and opt-in CI testing.
 #
 # Usage:
+#   npm run mock:start            # start on http://localhost:8089 and wait for readiness
+#   npm run test:mock             # start mock, run mock-backed tests, stop mock
 #   docker compose up -d          # start on http://localhost:8089
 #   HORIZON_MOCK_URL=http://localhost:8089 npm run test:mock
 #   docker compose down           # stop and remove the container
