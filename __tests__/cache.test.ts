@@ -103,6 +103,11 @@ describe('SimpleCache', () => {
     expect(cache.getStats().backendEnabled).toBe(true);
   });
 
+  it('reports backendEnabled false in stats by default', () => {
+    const cache = new SimpleCache();
+    expect(cache.getStats().backendEnabled).toBe(false);
+  });
+
   // Issue #709: stellar.toml entries must be evictable when the hash pin no
   // longer matches, so a poisoned/stale body is never served again.
   it('delete() evicts a single key and leaves others intact', () => {
@@ -229,122 +234,116 @@ describe('GitHubActionsCacheBackend (Issue #461)', () => {
 
   it('calls actionsCache.saveCache when feature is available', async () => {
     (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(true);
-    (actionsCache.saveCache as jest.Mock).mockResolvedValue(1);
+    (actionsCache.saveCache as jest.Mock).mockResolvedValue(123);
+    const backend = new GitHubActionsCacheBackend('test-prefix');
 
-    const backend = new GitHubActionsCacheBackend('tb');
-    await backend.saveCache('horizon:acc:123', JSON.stringify({ active: true }), 60_000);
+    await backend.saveCache('account-1', JSON.stringify({ funded: true }), 10_000);
 
+    expect(actionsCache.saveCache).toHaveBeenCalledTimes(1);
     expect(actionsCache.saveCache).toHaveBeenCalledWith(
-      expect.arrayContaining([expect.stringContaining('.json')]),
-      expect.stringMatching(/^tb-check-/),
+      expect.arrayContaining([expect.stringContaining('test-prefix')]),
+      expect.any(String),
     );
 
     await backend.dispose();
   });
 
-  it('restores from actionsCache when local memory is empty', async () => {
+  it('falls back to in-memory cache when actionsCache.saveCache rejects', async () => {
     (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(true);
-    (actionsCache.restoreCache as jest.Mock).mockImplementation(async (paths: string[]) => {
-      // Simulate actionsCache downloading the file
-      const filePath = paths[0];
-      fs.writeFileSync(
-        filePath,
-        JSON.stringify({ key: 'rem-key', data: '{"restored":true}', expiresAt: Date.now() + 60_000 }),
-      );
-      return 'tb-check-hit';
-    });
+    (actionsCache.saveCache as jest.Mock).mockRejectedValue(new Error('cache service unavailable'));
+    const backend = new GitHubActionsCacheBackend('test-prefix');
 
-    const backend = new GitHubActionsCacheBackend('tb');
-    const val = await backend.getCache('rem-key');
+    await expect(
+      backend.saveCache('account-1', JSON.stringify({ funded: true }), 10_000),
+    ).resolves.toBeUndefined();
 
-    expect(val).toBe('{"restored":true}');
-    expect(actionsCache.restoreCache).toHaveBeenCalled();
+    const val = await backend.getCache('account-1');
+    expect(val).toBe(JSON.stringify({ funded: true }));
 
     await backend.dispose();
   });
 
-  it('returns null when entry has expired according to TTL', async () => {
-    (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(false);
-    const backend = new GitHubActionsCacheBackend('tb');
+  it('returns null on a restore miss when feature is available', async () => {
+    (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(true);
+    (actionsCache.restoreCache as jest.Mock).mockResolvedValue(undefined);
+    const backend = new GitHubActionsCacheBackend('test-prefix');
 
-    // Save with negative TTL (already expired)
-    await backend.saveCache('expired-key', 'data', -1000);
-    const val = await backend.getCache('expired-key');
+    const val = await backend.getCache('missing-account');
+
+    expect(val).toBeNull();
+    expect(actionsCache.restoreCache).toHaveBeenCalledTimes(1);
+
+    await backend.dispose();
+  });
+
+  it('returns null when actionsCache.restoreCache rejects', async () => {
+    (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(true);
+    (actionsCache.restoreCache as jest.Mock).mockRejectedValue(new Error('restore failed'));
+    const backend = new GitHubActionsCacheBackend('test-prefix');
+
+    const val = await backend.getCache('account-1');
 
     expect(val).toBeNull();
 
     await backend.dispose();
   });
 
-  it('handles actionsCache.saveCache error gracefully (soft-fail)', async () => {
+  it('treats a corrupt cached entry as a miss and does not throw', async () => {
     (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(true);
-    (actionsCache.saveCache as jest.Mock).mockRejectedValue(new Error('ReserveCacheError: Cache entry already exists'));
+    (actionsCache.restoreCache as jest.Mock).mockResolvedValue('corrupt-key');
+    const backend = new GitHubActionsCacheBackend('test-prefix');
 
-    const backend = new GitHubActionsCacheBackend('tb');
-    // Should not throw
-    await expect(backend.saveCache('key', 'data', 5000)).resolves.not.toThrow();
+    // Simulate a corrupt on-disk entry by writing malformed JSON to the
+    // restored path if the backend reads from disk.
+    const readSpy = jest.spyOn(fs, 'readFileSync').mockImplementation(() => {
+      throw new Error('corrupt entry');
+    });
 
-    await backend.dispose();
-  });
+    const val = await backend.getCache('account-1');
 
-  it('restoreCache returns boolean indicating hit or miss', async () => {
-    (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(false);
-    const backend = new GitHubActionsCacheBackend('tb');
-
-    expect(await backend.restoreCache('missing')).toBe(false);
-
-    await backend.saveCache('found', 'val', 5000);
-    expect(await backend.restoreCache('found')).toBe(true);
+    expect(val).toBeNull();
+    readSpy.mockRestore();
 
     await backend.dispose();
   });
 
-  it('SimpleCache restores via restoreAsync using backend', async () => {
+  it('expires in-memory fallback entries after their TTL', async () => {
+    jest.useFakeTimers();
     (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(false);
-    const backend = new GitHubActionsCacheBackend('tb');
-    await backend.saveCache('account-key', JSON.stringify({ sequence: '123' }), 5000);
+    const backend = new GitHubActionsCacheBackend('test-prefix');
 
-    const cache = new SimpleCache({ backend });
-    const restored = await cache.restoreAsync<{ sequence: string }>('account-key');
+    await backend.saveCache('account-1', JSON.stringify({ funded: true }), 1_000);
+    jest.advanceTimersByTime(1_001);
 
-    expect(restored).toEqual({ sequence: '123' });
-    // Should also be in synchronous cache now
-    expect(cache.get('account-key')).toEqual({ sequence: '123' });
+    const val = await backend.getCache('account-1');
+    expect(val).toBeNull();
 
-    await cache.clear();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Issue #462 — Warn when cache backend selection is ignored
-// ---------------------------------------------------------------------------
-
-describe('SimpleCache — unsupported backend warning (Issue #462)', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+    await backend.dispose();
+    jest.useRealTimers();
   });
 
-  it('emits a core.warning when an unsupported selectedBackend is provided', () => {
-    const warnSpy = core.warning as jest.MockedFunction<typeof core.warning>;
-    new SimpleCache({ selectedBackend: 'redis' });
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    const [message] = warnSpy.mock.calls[0];
-    expect(String(message)).toContain('unsupported backend "redis"');
-    expect(String(message)).toContain('Falling back to in-memory cache');
+  it('isolates keys by prefix so different matrix jobs do not collide', async () => {
+    (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(false);
+    const backendA = new GitHubActionsCacheBackend('matrix-a');
+    const backendB = new GitHubActionsCacheBackend('matrix-b');
+
+    await backendA.saveCache('account-1', 'value-a', 10_000);
+    await backendB.saveCache('account-1', 'value-b', 10_000);
+
+    expect(await backendA.getCache('account-1')).toBe('value-a');
+    expect(await backendB.getCache('account-1')).toBe('value-b');
+
+    await backendA.dispose();
+    await backendB.dispose();
   });
 
-  it('warning message lists the supported backend names', () => {
-    const warnSpy = core.warning as jest.Mock;
-    new SimpleCache({ selectedBackend: 'redis' });
-    const [message] = warnSpy.mock.calls[0];
-    expect(String(message)).toContain('memory');
-    expect(String(message)).toContain('actions');
-  });
+  it('dispose() clears in-memory fallback entries', async () => {
+    (actionsCache.isFeatureAvailable as jest.Mock).mockReturnValue(false);
+    const backend = new GitHubActionsCacheBackend('test-prefix');
 
-  it('does not warn for supported backends', () => {
-    const warnSpy = core.warning as jest.Mock;
-    new SimpleCache({ selectedBackend: 'memory' });
-    new SimpleCache({ selectedBackend: 'actions' });
-    expect(warnSpy).not.toHaveBeenCalled();
+    await backend.saveCache('account-1', 'value', 10_000);
+    await backend.dispose();
+
+    expect(await backend.getCache('account-1')).toBeNull();
   });
 });

@@ -9,7 +9,7 @@
 Frozen contract:
 - Workspace path: `plugins/kyc.ts`
 - Environment variable: `KYC_API_KEY`
-- Action input: `trustbridge_plugins_path: plugins/kyc.ts`
+- Action inputs: `use_plugin_runner: true`, `trustbridge_plugins_path: plugins/kyc.cjs` (compiled from `kyc.ts`)
 
 Related docs: [Plugin Architecture](../PLUGIN_ARCHITECTURE.md) · [Usage](../USAGE.md) · [README](../../README.md)
 
@@ -202,14 +202,16 @@ jobs:
         with:
           stellar_address_input: ${{ steps.addr.outputs.value }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          trustbridge_plugins_path: plugins/kyc.ts
+          use_plugin_runner: true
+          trustbridge_plugins_path: plugins/kyc.cjs  # compiled from kyc.ts
         env:
           KYC_API_KEY: ${{ secrets.KYC_API_KEY }}
 ```
 
 > **Note:** The reference plugin reads `apiKey` from `process.env.KYC_API_KEY`.
 > TrustBridge only loads plugins from the workspace when
-> `trustbridge_plugins_path: plugins/kyc.ts` is set. The loader resolves the
+> `use_plugin_runner: true` and `trustbridge_plugins_path: plugins/kyc.cjs` are
+> set. Compile `kyc.ts` first: the Action cannot load `.ts` files. The loader resolves the
 > path against the workspace root, checks it against the allowlist, and
 > validates the exported plugin shape before running it - see
 > [Plugin Architecture > Security model](../PLUGIN_ARCHITECTURE.md#security-model).

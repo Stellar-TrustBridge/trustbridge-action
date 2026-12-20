@@ -188,6 +188,12 @@ export interface JobSummaryReportLike {
     jsonArtifact: string;
     /** Job-level outcome (Issue #899), rendered as its own row when present. */
     jobOutcome?: string;
+    /** Ledger freshness probe outcome (Issue #1078), present only when the guard ran. */
+    ledgerFreshness?: {
+        status: 'ok' | 'stale' | 'unknown';
+        lagSeconds: number | null;
+        blocked: boolean;
+    };
 }
 /**
  * Render the metrics report in priority order before applying the byte guard.
