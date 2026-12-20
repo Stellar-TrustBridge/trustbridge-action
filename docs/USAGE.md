@@ -1724,13 +1724,22 @@ with:
   ledger_freshness_fail_on_stale: false # false = warn only (default)
 ```
 
-When `ledger_freshness_fail_on_stale: true` is set, a stale node causes the
-action to hard-fail before running any account checks.
+The guard fetches `GET <horizon_url>/` once per run, before any account check,
+and reads `history_latest_ledger_closed_at`.
 
-The guard fetches `GET <horizon_url>/` and reads
-`history_latest_ledger_closed_at`. If the value is missing or unparseable,
-the guard emits a warning and proceeds (fail-open) — a Horizon outage won't
-cause a silent false-pass.
+| Probe result | `ledger_freshness_fail_on_stale: false` (default) | `ledger_freshness_fail_on_stale: true` |
+|---|---|---|
+| `ok` | Continue | Continue |
+| `stale` (lag above `max_ledger_lag_seconds`) | Workflow warning, then continue | Blocked |
+| `unknown` (probe failed, timestamp missing or unparseable, clock skew) | Workflow warning, then continue | Blocked |
+
+A blocked run makes no account request: `ready` is `false`, `reason_code` is
+`HORIZON_ERROR` (`HORIZON_TIMEOUT` when the probe timed out), and batch
+validation is skipped with a failed step. `fail_on_missing: false` still
+downgrades the single-address failure to a warning.
+
+The result appears in the comment and as a `Ledger freshness` row in the Job
+Summary. The probe covers `horizon_url` only, not the fallback URLs.
 
 Freshness lag and latest ledger sequence are recorded as metrics
 (`freshness_lag_seconds`, `freshness_latest_ledger`) and visible in the
@@ -2612,9 +2621,19 @@ Key recommendations for cron runs:
 
 TrustBridge supports optional TLS certificate pinning for the Horizon endpoint.
 When `horizon_pin_fingerprint` is set to the SHA-256 fingerprint of the Horizon
-server's TLS certificate, TrustBridge performs a pre-flight TLS probe before
-each Horizon fetch. If the certificate fingerprint does not match, the action
-fails immediately with reason code `TLS_ERROR`.
+server's TLS certificate, TrustBridge checks the certificate during the TLS
+handshake of every Horizon request, before the request is sent. If the
+fingerprint does not match, the action fails with reason code `TLS_ERROR`.
+
+- The pin applies to `horizon_url` **and** to the fallback URLs. A mismatch is
+  never retried and never fails over. A fallback host must present the same
+  certificate.
+- Standard certificate validation still applies, even with
+  `NODE_TLS_REJECT_UNAUTHORIZED=0`. For a private CA, set `NODE_EXTRA_CA_CERTS`.
+- `http://` Horizon URLs and HTTP redirects are refused while a pin is set.
+- The check also works through `HTTPS_PROXY`. A proxy that intercepts TLS
+  presents its own certificate, so the pin fails.
+- A value that is not 64 hex digits fails the run before any request.
 
 ```yaml
 steps:
@@ -2727,7 +2746,7 @@ GHES runners are often on restricted corporate networks that require an HTTP/HTT
 | `NO_PROXY` / `no_proxy` | Comma-separated hostnames to bypass the proxy | `localhost,127.0.0.1,.corp.local` |
 
 **How it works:**
-- Horizon fetches (`src/horizon.ts`) automatically route through the proxy when `HTTPS_PROXY` is set
+- Horizon, stellar.toml, federation, Soroban RPC, Friendbot, webhook and OTLP requests route through the proxy when `HTTPS_PROXY` is set
 - Octokit client (comment posting, Checks API, wallet labels, auto-unassign) uses the proxy agent
 - `NO_PROXY` entries are honored — hosts matching the list connect directly without the proxy
 - SSRF protections remain active — the proxy only handles transport
@@ -4041,11 +4060,10 @@ pin the Horizon TLS certificate to an expected SHA-256 fingerprint:
     horizon_pin_fingerprint: 'AA:BB:CC:DD:...:FF'   # SHA-256, colon-separated hex
 ```
 
-When `horizon_pin_fingerprint` is set, TrustBridge opens a TLS probe connection
-to `horizon_url` **before** any account fetch, retrieves the server certificate,
-computes its SHA-256 fingerprint over the raw DER bytes, and compares it against
-the configured value. If they differ, the action fails immediately with a clear
-`HorizonPinMismatchError` and no Horizon data is consumed.
+When `horizon_pin_fingerprint` is set, TrustBridge checks the SHA-256 fingerprint
+of the server certificate (raw DER bytes) during the TLS handshake of every
+Horizon request, primary and fallback. If it differs from the configured value,
+the action fails with `TLS_ERROR` and no Horizon data is consumed.
 
 > **Security warning:**
 > Pin rotation will break your workflow until you update `horizon_pin_fingerprint`.

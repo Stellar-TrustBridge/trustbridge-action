@@ -140,6 +140,10 @@ GHES self-hosted runners behind a corporate proxy require standard proxy environ
 
 > **Note:** `https_proxy` (lowercase) and `http_proxy` (lowercase) are also honoured. Uppercase takes precedence.
 
+The proxy applies to all outbound requests: the GitHub API, Horizon (including fallback URLs and the freshness probe), stellar.toml and federation lookups, Soroban RPC, Friendbot, webhooks, and OTLP export. Each request checks `NO_PROXY` against its own hostname.
+
+The proxy URL must not contain credentials, and its host must not be a private or loopback IP literal. A rejected URL is handled as described under [Invalid proxy URL soft-fail](#invalid-proxy-url-soft-fail); use a hostname for an internal proxy.
+
 ### Bypass list (`NO_PROXY`) patterns
 
 TrustBridge evaluates `NO_PROXY` entries using the following matching rules (case-insensitive):
