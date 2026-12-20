@@ -25,6 +25,8 @@ export declare const SUPPORTED_SCHEMA_KEYWORDS: readonly ["$ref", "type", "enum"
 export declare const ANNOTATION_SCHEMA_KEYWORDS: readonly ["$schema", "id", "title", "description", "default", "definitions"];
 /** Stop collecting after this many violations to bound work on huge payloads. */
 export declare const MAX_SARIF_SCHEMA_ERRORS = 50;
+/** Last entry of the result when more than {@link MAX_SARIF_SCHEMA_ERRORS} violations exist. */
+export declare const SARIF_SCHEMA_TRUNCATION_MARKER = "$: output truncated: more than 50 schema errors found; fix the first ones and re-run";
 export type JsonSchema = {
     [keyword: string]: unknown;
 };
@@ -39,6 +41,7 @@ export declare function loadSarifJsonSchema(): JsonSchema;
  *
  * @returns Human-readable violations such as
  *   `$.runs[0].tool.driver: missing required property "name"`; empty when valid.
- *   At most {@link MAX_SARIF_SCHEMA_ERRORS} entries are returned.
+ *   At most {@link MAX_SARIF_SCHEMA_ERRORS} entries are returned; when more
+ *   violations exist the last entry is {@link SARIF_SCHEMA_TRUNCATION_MARKER}.
  */
 export declare function validateAgainstJsonSchema(value: unknown, schema: JsonSchema): string[];

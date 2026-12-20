@@ -40,6 +40,11 @@ export declare const SSRF_BLOCKED_RANGES: {
     pattern: RegExp;
 }[];
 /**
+ * IPv4 CIDR blocklist evaluated against the canonical dotted-quad form.
+ * Each entry is `[network, prefixLength, reason]`.
+ */
+export declare const SSRF_BLOCKED_IPV4_CIDRS: ReadonlyArray<[string, number, string]>;
+/**
  * Canonicalize a hostname before SSRF matching.
  *
  * - lowercases and trims

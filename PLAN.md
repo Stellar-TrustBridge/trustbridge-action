@@ -20,7 +20,7 @@ Use Pashov Skills to audit.
 - When `policy=warn` (default), trustline passes but detail notes it's unauthorized
 - **Missing**: No `REASON_CODE` for unauthorized trustlines (currently falls through to `FAILED`)
 - **Missing**: No `auth_revocable` / clawback-aware messaging
-- **Missing**: Documentation in `docs/USAGE.md` (see `docs/README.md` for the docs index)
+- **Missing**: Documentation in `docs/USAGE.md` and `docs/contract_readiness_checks.md`
 
 ### Changes
 
@@ -48,7 +48,7 @@ Use Pashov Skills to audit.
    ```
    Document fail/warn/ignore behavior, default, and parity note for dashboard.
 
-5. **`docs/USAGE.md`** — Expand with an auth_required section (no separate readiness-checks doc exists).
+5. **`docs/contract_readiness_checks.md`** — Expand stub with auth_required section.
 
 ---
 
@@ -150,6 +150,72 @@ Use Pashov Skills to audit.
      - Validate username: alphanumeric + limited special chars, max 32 chars
      - Validate domain: valid hostname, not private/loopback (SSRF check)
      - Fetch `https://domain/.well-known/stellar.toml` using `fetchSSRFSafe()` from `ssrf.ts`
-     - Parse TOML for `[[FEDERATION_SERVER]]` → `auth_dom
+     - Parse TOML for `[[FEDERATION_SERVER]]` → `auth_domain` + `forward_url`
+     - If `forward_url` is set, fetch `forward_url?type=name&addr=user*domain` using `fetchSSRFSafe()`
+     - Parse JSON response: `{ account_id, memo_type, memo }`
+     - Validate `account_id` is a valid G-address
+     - Return `{ gAddress, memo }` or null on failure
+   - All fetches use HTTPS-only, safe redirects, 10s timeout, 256KB body limit
 
-/* … truncated 2544 chars — edit only what you need near the top … */
+2. **`src/validation.ts`** — Add federation input validation:
+   - `validateFederationAddress(input: string): ValidationResult`
+   - Validate username format (no shell chars, no `*` in wrong position)
+   - Validate domain is not private/loopback
+
+3. **`src/inputs.ts`** — Add `federation_resolution_enabled` input:
+   - Parse boolean, default `false` (off by default per issue requirement)
+
+4. **`action.yml`** — Add new input:
+   ```yaml
+   federation_resolution_enabled:
+     description: >-
+       Enable optional federation (user*domain) address resolution. When true,
+       addresses in "user*domain" format are resolved via HTTPS stellar.toml
+       federation protocol. Default false.
+     required: false
+     default: 'false'
+   ```
+
+5. **`src/index.ts`** — Add federation resolution in address pipeline:
+   - After initial address resolution
+   - If `federation_resolution_enabled` and input matches federation format
+   - Resolve federation → get G-address + optional memo
+   - Use G-address for Horizon checks
+   - Surface memo in comment output if present
+
+6. **`__tests__/federation.test.ts`** — New test file:
+   - Valid federation address parsing
+   - Invalid username (too long, special chars)
+   - Invalid domain (private IP, localhost)
+   - Successful federation resolution (mock TOML + federation server)
+   - Federation resolution failure (network error, invalid response)
+   - SSRF protection (blocked domain, non-HTTPS)
+   - TOML without federation server
+   - Federation server returns invalid G-address
+
+7. **`docs/USAGE.md`** — Add section:
+   ```markdown
+   ## Federation address resolution
+   ```
+   Document federation format, how it works, security measures, and that it's off by default.
+
+---
+
+## Verification Plan
+
+### After each issue:
+```bash
+npm test -- --testPathPattern 'checks' && npm run build
+npm test -- --testPathPattern 'validation|ssrf' && npm run build
+```
+
+### After all issues:
+```bash
+npm test && npm run build
+```
+
+### Final checks:
+- `dist/` updated via `npm run build`
+- All existing tests pass
+- New tests cover each issue's requirements
+- Documentation updated in `docs/USAGE.md` and `docs/contract_readiness_checks.md`
