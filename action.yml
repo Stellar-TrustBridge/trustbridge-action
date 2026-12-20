@@ -529,7 +529,8 @@ inputs:
     default: "60"
   ledger_freshness_fail_on_stale:
     description: >-
-      When true and ledger freshness is stale, treat the run as invalid.
+      When true and ledger freshness is stale or cannot be determined, treat
+      the run as invalid and skip the account checks.
       Default false (warn only).
     required: false
     default: "false"
@@ -608,7 +609,8 @@ inputs:
   trustbridge_plugins_path:
     description: >-
       Comma-separated list of workspace-relative paths to external CheckPlugin
-      modules to load and register (e.g. "plugins/kyc.ts,plugins/custom-check.ts").
+      modules to load and register (e.g. "plugins/kyc.cjs,plugins/custom-check.mjs").
+      Requires use_plugin_runner: true. TypeScript files must be compiled first.
       Plugins are loaded from the workspace only and must be allowlisted here.
       Each path is validated against path-traversal attacks. Default empty (no
       external plugins). When a plugin fails to load, a warning is logged and
@@ -645,8 +647,8 @@ inputs:
     default: "1048576"
   use_plugin_runner:
     description: >-
-      Use the plugin-based check pipeline (runPlugins + core plugins)
-      instead of the monolith runAccountChecks. Default false. (Issue #198)
+      Run the external plugins listed in trustbridge_plugins_path after the
+      built-in checks. Default false. (Issue #198, #1079)
     required: false
     default: "false"
 
@@ -800,9 +802,9 @@ inputs:
     description: >-
       Optional TLS certificate fingerprint (SHA-256, colon-separated hex, e.g.
       AA:BB:CC:...:FF) to pin the Horizon endpoint certificate against.
-      When set, TrustBridge performs a pre-flight TLS probe to the horizon_url
-      host and compares the server certificate fingerprint. A mismatch fails
-      the action immediately with a clear error. Default empty (pinning disabled).
+      When set, every Horizon request (primary and fallback) must present this
+      certificate. A mismatch fails the action with TLS_ERROR and never falls
+      back to another host. Default empty (pinning disabled).
       WARNING: Pin rotation will break your workflow until you update this value.
       Do not pin in shared public workflow examples. (Issue #303)
     required: false

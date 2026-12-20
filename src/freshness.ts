@@ -30,6 +30,7 @@
 
 import { logger } from './logger';
 import { globalMetrics } from './metrics';
+import { resolveOutboundFetch } from './proxy';
 
 /** Subset of Horizon root response we care about. */
 export interface HorizonRootResponse {
@@ -104,8 +105,7 @@ export async function fetchHorizonRoot(
   options: { timeoutMs?: number; fetchFn?: FreshnessOptions['fetchFn'] } = {},
 ): Promise<HorizonRootResponse> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const fetch = options.fetchFn ?? ((globalThis as unknown as { fetch?: typeof globalThis.fetch }).fetch
-    ?? (await import('node-fetch')).default as unknown as typeof globalThis.fetch);
+  const fetch = options.fetchFn ?? resolveOutboundFetch();
 
   const url = horizonUrl.trim().replace(/\/+$/, '') + '/';
   const controller = new AbortController();
