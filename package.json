@@ -25,7 +25,6 @@
     "preview:comment": "tsx scripts/preview-comment.ts",
     "mock:start": "docker compose -f mock/horizon/docker-compose.yml up -d --wait",
     "mock:stop": "docker compose -f mock/horizon/docker-compose.yml down --remove-orphans",
-    "test:mock": "node scripts/run-mock-tests.js",
     "prepare": "npm run build"
   },
   "repository": {
