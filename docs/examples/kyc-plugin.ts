@@ -6,7 +6,8 @@
  * Frozen contract:
  * - Place this file at `plugins/kyc.ts` in the workspace root.
  * - Read the API key from `process.env.KYC_API_KEY`.
- * - Register it via `trustbridge_plugins_path: plugins/kyc.ts`.
+ * - Compile it to `plugins/kyc.cjs` and register it via `use_plugin_runner: true`
+ *   and `trustbridge_plugins_path: plugins/kyc.cjs`.
  *
  * This example is consumer logic, not a built-in check. The core TrustBridge
  * checks still run via `runAccountChecks`; this plugin is optional and only

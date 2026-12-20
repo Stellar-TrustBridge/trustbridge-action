@@ -635,7 +635,7 @@
     },
     "use_plugin_runner": {
       "type": "string",
-      "description": "Use the plugin-based check pipeline instead of the monolith runAccountChecks.",
+      "description": "Run the external plugins listed in trustbridge_plugins_path after the built-in checks.",
       "enum": [
         "true",
         "false"

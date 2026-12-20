@@ -44,6 +44,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { logger } from './logger';
 import { CheckPlugin, PluginRegistry } from './plugin';
 
@@ -101,7 +102,7 @@ export interface PluginLoadConfig {
   /**
    * Array of allowed plugin paths (relative to workspaceRoot).
    * Empty array (default) means no external plugins are loaded.
-   * Example: `['plugins/kyc.ts', 'plugins/custom-reserve.ts']`
+   * Example: `['plugins/kyc.cjs', 'plugins/custom-reserve.mjs']`
    *
    * Paths are loaded in deterministic sorted order (see DISCOVERY ORDER).
    */
@@ -145,6 +146,37 @@ export class PluginLoadError extends Error {
   }
 }
 
+/** Separator-aware containment check: root `/ws` does not contain `/ws-evil`. */
+function isInsideRoot(workspaceRoot: string, candidate: string): boolean {
+  const root = path.resolve(workspaceRoot);
+  const resolved = path.resolve(candidate);
+  const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
+  return resolved === root || resolved.startsWith(rootWithSep);
+}
+
+/**
+ * Native `import()` for ES modules. Built through `Function` because TypeScript
+ * compiles a literal `import()` to `require()`, which cannot load ESM on Node 20.
+ */
+const importEsm = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+async function importPluginModule(absolutePath: string): Promise<Record<string, unknown>> {
+  if (absolutePath.endsWith('.mjs')) {
+    return importEsm(pathToFileURL(absolutePath).href);
+  }
+  try {
+    return (await import(absolutePath)) as Record<string, unknown>;
+  } catch (error) {
+    // A `.js` file in a `"type": "module"` package.
+    if ((error as NodeJS.ErrnoException)?.code === 'ERR_REQUIRE_ESM') {
+      return importEsm(pathToFileURL(absolutePath).href);
+    }
+    throw error;
+  }
+}
+
 /**
  * Validate that a plugin path does not escape the workspace (path-traversal guard).
  *
@@ -169,7 +201,7 @@ function validatePluginPath(
   const normalized = path.normalize(resolved);
 
   // Ensure resolved path is still within workspace
-  if (!normalized.startsWith(path.normalize(workspaceRoot))) {
+  if (!isInsideRoot(workspaceRoot, normalized)) {
     return { valid: false, reason: 'Plugin path escapes workspaceRoot' };
   }
 
@@ -199,17 +231,7 @@ function validateRealpathInsideWorkspace(
     return { valid: false, reason: 'Realpath resolution failed (possible dangling symlink)' };
   }
 
-  const normalizedRoot = path.normalize(workspaceRoot);
-  const normalizedReal = path.normalize(realPath);
-
-  // The real path must be the workspace root itself or inside it. Use a
-  // separator-aware prefix check so a workspace at /tmp/abc does not
-  // accidentally match /tmp/abcdef.
-  const rootWithSep = normalizedRoot.endsWith(path.sep)
-    ? normalizedRoot
-    : normalizedRoot + path.sep;
-
-  if (normalizedReal !== normalizedRoot && !normalizedReal.startsWith(rootWithSep)) {
+  if (!isInsideRoot(workspaceRoot, realPath)) {
     return {
       valid: false,
       reason: `Plugin real path ${realPath} escapes workspaceRoot via symlink or junction`,
@@ -282,20 +304,10 @@ export async function loadPlugin(
     );
   }
 
-  // Step 5: dynamically load the module. CommonJS plugins load through a
-  // plain absolute path (transpiled to require(), which resolves temp
-  // workspace paths under both plain Node and Jest). file:// URLs do not
-  // survive Jest's transpiled require, so they are only used for ESM (.mjs)
-  // plugins, which native import() resolves directly in production.
+  // Step 5: dynamically load the module.
   let moduleExport: Record<string, unknown> | undefined;
   try {
-    if (absolutePath.endsWith('.cjs')) {
-      moduleExport = (await import(absolutePath)) as Record<string, unknown>;
-    } else {
-      const fileUrl = new URL(`file://${absolutePath}`).href;
-      // On Windows, file:// URLs need special handling; node's import() handles this
-      moduleExport = (await import(fileUrl)) as Record<string, unknown>;
-    }
+    moduleExport = await importPluginModule(absolutePath);
     if (debugMode) {
       logger.debug(`Module imported successfully`, {
         component: 'pluginLoader',
@@ -306,7 +318,10 @@ export async function loadPlugin(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new PluginLoadError(
-      `Failed to import plugin module: ${message}`,
+      `Failed to import plugin module: ${message}` +
+        (/\.[cm]?ts$/.test(absolutePath)
+          ? ' (TypeScript plugins must be compiled to .cjs, .js or .mjs: the Action runs on Node 20, which cannot load .ts files)'
+          : ''),
       pluginPath,
       'load_failed',
     );
