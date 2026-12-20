@@ -21,6 +21,7 @@ import {
   FEDERATION_DNS_TIMEOUT_MS,
   FEDERATION_HTTP_TIMEOUT_MS,
   FEDERATION_MAX_TIMEOUT_MS,
+  normalizeFederationTimeout,
   resolveFederationAddress,
   resolveFederationTimeouts,
   resolveHostWithTimeout,
@@ -75,6 +76,41 @@ describe('resolveFederationTimeouts', () => {
     expect(t).toEqual({ dnsTimeoutMs: FEDERATION_DNS_TIMEOUT_MS, httpTimeoutMs: FEDERATION_HTTP_TIMEOUT_MS });
     expect(resolveFederationTimeouts({ dnsTimeoutMs: Number.NaN }).dnsTimeoutMs).toBe(FEDERATION_DNS_TIMEOUT_MS);
     expect(loggedCodes()).toContain('INVALID_TIMEOUT');
+  });
+});
+
+describe('normalizeFederationTimeout (Issue #1061)', () => {
+  const FALLBACK = 5_000;
+
+  it.each([undefined, null])('uses the default silently for %s', (value) => {
+    expect(normalizeFederationTimeout(value, FALLBACK, 'dnsTimeoutMs')).toBe(FALLBACK);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['zero', 0],
+    ['negative', -1],
+    ['sub-millisecond', 0.5],
+    ['numeric string', '1000'],
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['above maximum', FEDERATION_MAX_TIMEOUT_MS + 1],
+  ])('falls back to the default with a warning for %s', (_label, value) => {
+    expect(normalizeFederationTimeout(value, FALLBACK, 'httpTimeoutMs')).toBe(FALLBACK);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Invalid federation httpTimeoutMs'), {
+      component: 'federation',
+      code: 'INVALID_TIMEOUT',
+    });
+  });
+
+  it.each([
+    [1, 1],
+    [1500.9, 1500],
+    [FEDERATION_MAX_TIMEOUT_MS, FEDERATION_MAX_TIMEOUT_MS],
+  ])('accepts %s as %s without a warning', (value, expected) => {
+    expect(normalizeFederationTimeout(value, FALLBACK, 'dnsTimeoutMs')).toBe(expected);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
 

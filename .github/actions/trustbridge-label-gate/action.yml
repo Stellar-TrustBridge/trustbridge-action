@@ -461,6 +461,18 @@ outputs:
       invalid_path, invalid_max_bytes, too_large, or write_failed.
     value: ${{ steps.run-trustbridge.outputs.diagnostics_zip_status }}
 
+  federation_resolved_address:
+    description: 'G-address a user*domain federation address resolved to, empty when no federation lookup ran'
+    value: ${{ steps.run-trustbridge.outputs.federation_resolved_address }}
+
+  federation_memo_type:
+    description: 'Memo type (text, id or hash) required by the federation server, empty when no memo is required'
+    value: ${{ steps.run-trustbridge.outputs.federation_memo_type }}
+
+  federation_memo:
+    description: 'Memo value that must be attached to payments when federation_memo_type is set, empty otherwise'
+    value: ${{ steps.run-trustbridge.outputs.federation_memo }}
+
 runs:
   using: 'composite'
   steps:
