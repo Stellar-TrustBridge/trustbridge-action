@@ -60,6 +60,7 @@
  * fallback.
  */
 
+import { resolveOutboundFetch } from './proxy';
 import * as crypto from 'crypto';
 import * as core from '@actions/core';
 import { logger, redactStellarAddress, redactHorizonUrl, redactString } from './logger';
@@ -989,7 +990,7 @@ export function readWebhookPayloadForConsumer(input: unknown): WebhookConsumerRe
 export async function deliverWebhook(
   payload: WebhookPayload,
   config: WebhookConfig,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: typeof fetch = resolveOutboundFetch(),
 ): Promise<WebhookDeliveryResult> {
   const timeoutMs = config.timeoutMs ?? 5_000;
 

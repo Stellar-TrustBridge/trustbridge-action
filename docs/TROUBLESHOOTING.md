@@ -224,9 +224,10 @@ TrustBridge builds its Octokit client from `context.apiUrl` (backed by the runne
 **Symptom:** A configured plugin fails to execute, or you see `PluginLoadError` in the workflow logs.
 
 **Checks:**
-1. Confirm `trustbridge_plugins_path` is a relative path inside the workspace (e.g., `plugins/kyc.ts`).
-2. Verify the file exists and exports a valid `CheckPlugin` object.
-3. Check if the plugin throws an unexpected synchronous error during `run()`.
+1. Confirm `trustbridge_plugins_path` is a relative path inside the workspace (e.g., `plugins/kyc.cjs`).
+2. Confirm `use_plugin_runner: true` is set and the file is JavaScript (`.cjs`, `.js` or `.mjs`), not `.ts`.
+3. Verify the file exists and exports a valid `CheckPlugin` object.
+4. Check if the plugin throws an unexpected synchronous error during `run()`.
 
 **Helpful links:**
 - [Plugin Architecture](PLUGIN_ARCHITECTURE.md)

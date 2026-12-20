@@ -1,3 +1,4 @@
+import { resolveOutboundFetch } from './proxy';
 import { MetricsCollector, globalMetrics } from './metrics';
 
 /**
@@ -1115,7 +1116,7 @@ export type FetchFn = (url: string, init?: { signal?: AbortSignal }) => Promise<
  */
 export async function runCliCheck(
   options: CliCheckOptions,
-  fetchFn: FetchFn = (url, init) => fetch(url, init) as Promise<{ status: number }>,
+  fetchFn: FetchFn = (url, init) => resolveOutboundFetch()(url, init) as Promise<{ status: number }>,
 ): Promise<CliCheckResult> {
   const horizonUrl = options.horizonUrl ?? 'https://horizon.stellar.org';
   const secondaryUrl = options.secondaryHorizonUrl || (options.fallbackUrls && options.fallbackUrls[0]);
