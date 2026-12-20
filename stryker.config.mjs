@@ -33,6 +33,14 @@ export default {
   // ── Scope — validation.ts only ─────────────────────────────────────────
   // Do NOT expand to all of src/ — mutation testing all files is very slow
   // and is out of scope for this issue.
+  //
+  // To run mutation testing on src/checks.ts locally without changing the
+  // default CI scope, override `mutate` on the command line:
+  //
+  //   npx stryker run --mutate src/checks.ts
+  //
+  // (or `npm run mutation -- --mutate src/checks.ts`). The override only
+  // affects that invocation; the default below stays src/validation.ts.
   mutate: ['src/validation.ts'],
 
   // ── Timing ─────────────────────────────────────────────────────────────
