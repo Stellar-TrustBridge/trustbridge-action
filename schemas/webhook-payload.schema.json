@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/Stellar-TrustBridge/trustbridge-action/main/schemas/webhook-payload.schema.json",
   "title": "TrustBridge Webhook Payload v1",
-  "description": "JSON Schema for the signed webhook payload emitted by trustbridge-action after every validation run. Consumed by the TrustBridge dashboard and any third-party webhook receivers. See docs/USAGE.md#webhook-dashboard-integration for implementation notes. This is the single, current webhook schema: there is no separate webhook-payload-v2.schema.json. Future breaking payload changes will be introduced as a new schema_version value (see the schema_version property) rather than a parallel schema file.",
+  "description": "JSON Schema for the signed webhook payload emitted by trustbridge-action after every validation run. Consumed by the TrustBridge dashboard and any third-party webhook receivers. See docs/USAGE.md#webhook-dashboard-integration for implementation notes.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,7 +18,7 @@
     "schema_version": {
       "type": "string",
       "enum": ["1"],
-      "description": "Webhook payload schema version. Currently always '1'. This field is the sole versioning mechanism for the webhook payload; there is no separate v2 schema file. Dashboard receivers MUST check this field and reject or handle unknown versions gracefully."
+      "description": "Webhook payload schema version. Currently always '1'. Dashboard receivers MUST check this field and reject or handle unknown versions gracefully."
     },
     "event": {
       "type": "string",
@@ -186,6 +186,52 @@
           { "label": "XLM reserve", "passed": true }
         ]
       }
+    },
+    {
+      "schema_version": "1",
+      "event": "validation_complete",
+      "timestamp": "2026-10-19T09:12:44.512Z",
+      "repository": "my-org/my-repo",
+      "issue_number": 43,
+      "stellar_address": "GA5Z...KZVN",
+      "result": {
+        "valid": false,
+        "account_funded": true,
+        "trustline_exists": true,
+        "xlm_balance": "10.5000000",
+        "checks": [
+          { "label": "Account funded", "passed": true },
+          { "label": "USDC trustline", "passed": true },
+          { "label": "XLM reserve", "passed": true },
+          { "label": "EURC trustline (extra)", "passed": false }
+        ]
+      },
+      "assets": [
+        {
+          "asset_code": "USDC",
+          "asset_issuer": "GA5Z...KZVN",
+          "primary": true,
+          "trustline_exists": true,
+          "clawback_enabled": false,
+          "reason_code": "SUCCESS"
+        },
+        {
+          "asset_code": "EURC",
+          "asset_issuer": "GDHU...ARCC",
+          "primary": false,
+          "trustline_exists": false,
+          "clawback_enabled": false,
+          "reason_code": "TRUSTLINE_MISSING"
+        },
+        {
+          "asset_code": "TOKEN",
+          "asset_issuer": "CAAA...D2KM",
+          "primary": false,
+          "trustline_exists": true,
+          "clawback_enabled": true,
+          "reason_code": "CLAWBACK_BLOCKED"
+        }
+      ]
     }
   ]
 }
