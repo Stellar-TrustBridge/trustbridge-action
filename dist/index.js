@@ -55377,13 +55377,6 @@ exports.BATCH_ADDRESS_LIMIT_REASON_CODE = 'BATCH_ADDRESS_LIMIT_EXCEEDED';
  * so an oversized matrix never spends rate budget or runner memory.
  */
 class BatchAddressLimitError extends Error {
-    reasonCode = exports.BATCH_ADDRESS_LIMIT_REASON_CODE;
-    /** Number of unique addresses requested. */
-    count;
-    /** Effective per-run limit. */
-    limit;
-    /** Minimum number of matrix legs needed to stay within `limit`. */
-    suggestedJobs;
     constructor(count, limit) {
         const suggestedJobs = Math.ceil(count / limit);
         super(`stellar_addresses contains ${count} unique addresses, which exceeds the ` +
@@ -55392,6 +55385,7 @@ class BatchAddressLimitError extends Error {
             `with at most ${limit} addresses per leg (at least ${suggestedJobs} legs), ` +
             `or raise batch_max_addresses (maximum ${inputs_1.BATCH_MAX_ADDRESSES_CEILING}). ` +
             'See docs/USAGE.md#batch-address-limit.');
+        this.reasonCode = exports.BATCH_ADDRESS_LIMIT_REASON_CODE;
         this.name = 'BatchAddressLimitError';
         this.count = count;
         this.limit = limit;
@@ -55734,7 +55728,6 @@ async function validateOneAddressTimed(address, config, horizonUrl, fetchOptions
 exports.MAX_BATCH_ADDRESSES = 1000;
 /** Malformed or oversized `stellar_addresses`; `code` is stable and documented. */
 class BatchInputError extends Error {
-    code;
     constructor(code, message) {
         super(message);
         this.code = code;
@@ -55744,8 +55737,6 @@ class BatchInputError extends Error {
 exports.BatchInputError = BatchInputError;
 /** A batch result list that does not line up with its input addresses. */
 class BatchOrderingError extends Error {
-    code;
-    index;
     constructor(code, message, index) {
         super(message);
         this.code = code;
@@ -56298,11 +56289,9 @@ const SUPPORTED_NAMED_BACKENDS = new Set(['memory', 'github-actions']);
  * GitHub Actions cache backend across matrix jobs and workflow runs.
  */
 class GitHubActionsCacheBackend {
-    cacheKeyPrefix;
-    cacheDir;
-    memCache = new Map();
     constructor(cacheKeyPrefix = 'trustbridge') {
         this.cacheKeyPrefix = cacheKeyPrefix;
+        this.memCache = new Map();
         this.cacheDir = path.join(os.tmpdir(), 'trustbridge-actions-cache');
         try {
             if (!fs.existsSync(this.cacheDir)) {
@@ -56428,7 +56417,7 @@ exports.GitHubActionsCacheBackend = GitHubActionsCacheBackend;
  * Issue #958 — default maximum time (ms) a single-flight waiter blocks on a
  * leader's in-flight fetch before failing with {@link SingleFlightTimeoutError}.
  */
-exports.DEFAULT_SINGLE_FLIGHT_WAIT_TIMEOUT_MS = 30_000;
+exports.DEFAULT_SINGLE_FLIGHT_WAIT_TIMEOUT_MS = 30000;
 /** Issue #958 — stable error code for a waiter that gave up on a hung leader. */
 exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE = 'SINGLE_FLIGHT_WAIT_TIMEOUT';
 /**
@@ -56437,24 +56426,22 @@ exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE = 'SINGLE_FLIGHT_WAIT_TIMEOUT';
  * no cache key, because keys embed Stellar addresses.
  */
 class SingleFlightTimeoutError extends Error {
-    code = exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE;
-    timeoutMs;
     constructor(timeoutMs) {
         super(`[TrustBridge] cache: timed out after ${timeoutMs}ms waiting for an in-flight fetch of the same key ` +
             `(${exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE}). The leader request may be hung; retry or raise the waiter timeout.`);
+        this.code = exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE;
         this.name = 'SingleFlightTimeoutError';
         this.timeoutMs = timeoutMs;
     }
 }
 exports.SingleFlightTimeoutError = SingleFlightTimeoutError;
 class SimpleCache {
-    store = new Map();
-    negativeStore = new Map();
-    backend;
-    useBackend = false;
-    inFlight = new Map();
-    sfStats = { leaders: 0, waiters: 0, waiterResolved: 0, waiterTimeouts: 0 };
     constructor(options = {}) {
+        this.store = new Map();
+        this.negativeStore = new Map();
+        this.useBackend = false;
+        this.inFlight = new Map();
+        this.sfStats = { leaders: 0, waiters: 0, waiterResolved: 0, waiterTimeouts: 0 };
         // Warn when an unsupported named backend is requested so operators learn
         // immediately instead of silently getting in-memory-only behaviour.
         // Issue #462: unsupported backend values must not fail the workflow, but
@@ -56545,7 +56532,7 @@ class SimpleCache {
                 // Restore to in-memory cache as well
                 this.store.set(key, {
                     data,
-                    expiresAt: Date.now() + 60_000, // in-memory copy gets default TTL
+                    expiresAt: Date.now() + 60000, // in-memory copy gets default TTL
                 });
                 return data;
             }
@@ -56601,7 +56588,7 @@ class SimpleCache {
      *                persistent backend is configured.
      * @param ttlMs   Time to live in milliseconds.  Defaults to 60 seconds.
      */
-    set(key, data, ttlMs = 60_000) {
+    set(key, data, ttlMs = 60000) {
         // Always update in-memory store
         this.store.set(key, {
             data,
@@ -56825,16 +56812,14 @@ exports.ADAPTIVE_RECOVERY_SUCCESSES = 10;
  * 429s causes one decrease.
  */
 class AdaptiveConcurrency {
-    max;
-    limitValue;
-    active = 0;
-    epochValue = 0;
-    successes = 0;
-    streak = 0;
-    throttles = 0;
-    waiters = [];
     constructor(max) {
         this.max = max;
+        this.active = 0;
+        this.epochValue = 0;
+        this.successes = 0;
+        this.streak = 0;
+        this.throttles = 0;
+        this.waiters = [];
         this.max = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 1;
         this.limitValue = this.max;
         this.record();
@@ -58905,7 +58890,6 @@ exports.MAX_IGNORE_PATTERNS = 100;
 exports.MAX_IGNORE_PATTERN_LENGTH = 200;
 /** Thrown for malformed or oversized ignore patterns; `code` is stable and documented. */
 class CodeownersIgnoreError extends Error {
-    code;
     constructor(code, message) {
         super(message);
         this.code = code;
@@ -59136,11 +59120,9 @@ function parseCodeownersMissingMode(value) {
 }
 /** Thrown in `strict` mode when no CODEOWNERS file is found (Issue #912). */
 class CodeownersMissingError extends Error {
-    reasonCode = exports.CODEOWNERS_MISSING_REASON_CODE;
-    /** Repository-relative paths that were searched, in order. */
-    searchedPaths;
     constructor(searchedPaths) {
         super(formatCodeownersMissingMessage(searchedPaths, 'strict'));
+        this.reasonCode = exports.CODEOWNERS_MISSING_REASON_CODE;
         this.name = 'CodeownersMissingError';
         this.searchedPaths = searchedPaths;
     }
@@ -62242,7 +62224,6 @@ exports.DIAGNOSTICS_ZIP_REASONS = {
     writeFailed: 'write_failed',
 };
 class DiagnosticsZipError extends Error {
-    reason;
     constructor(reason, message) {
         super(message);
         this.reason = reason;
@@ -62657,8 +62638,6 @@ const resilience_1 = __nccwpck_require__(12334);
 const validation_1 = __nccwpck_require__(24344);
 const tracing_1 = __nccwpck_require__(77145);
 class HorizonError extends Error {
-    statusCode;
-    retryable;
     constructor(message, statusCode, retryable = false) {
         super((0, proxy_1.redactProxyCredentials)(message));
         this.statusCode = statusCode;
@@ -62668,7 +62647,6 @@ class HorizonError extends Error {
 }
 exports.HorizonError = HorizonError;
 class HorizonRateLimitError extends HorizonError {
-    retryAfterMs;
     constructor(message, retryAfterMs) {
         super(message, 429, true);
         this.retryAfterMs = retryAfterMs;
@@ -62677,7 +62655,6 @@ class HorizonRateLimitError extends HorizonError {
 }
 exports.HorizonRateLimitError = HorizonRateLimitError;
 class HorizonTlsError extends HorizonError {
-    originalCode;
     constructor(message, originalCode) {
         super(message, 0, false);
         this.originalCode = originalCode;
@@ -62690,8 +62667,6 @@ exports.HorizonTlsError = HorizonTlsError;
  * configured `horizon_pin_fingerprint` value (Issue #303).
  */
 class HorizonPinMismatchError extends HorizonError {
-    expectedFingerprint;
-    actualFingerprint;
     constructor(message, expectedFingerprint, actualFingerprint) {
         super(message, 0, false);
         this.expectedFingerprint = expectedFingerprint;
@@ -62714,11 +62689,6 @@ exports.HorizonPinMismatchError = HorizonPinMismatchError;
  * working unchanged.
  */
 class HorizonCircuitOpenError extends HorizonError {
-    /**
-     * Issue #920: milliseconds until the breaker admits another probe, copied
-     * from the underlying `CircuitOpenError` when known.
-     */
-    remainingCooldownMs;
     constructor(message, remainingCooldownMs) {
         super(message, 0, false);
         this.name = "HorizonCircuitOpenError";
@@ -62845,13 +62815,13 @@ async function checkCertificatePin(horizonUrl, expectedFingerprint) {
         });
     });
 }
-const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_MAX_RETRIES = 3;
-const DEFAULT_RETRY_BASE_DELAY_MS = 1_000;
-const DEFAULT_CACHE_TTL_MS = 60_000;
-exports.DEFAULT_NEGATIVE_CACHE_TTL_MS = 15_000;
-exports.DEFAULT_RETRY_MAX_DELAY_MS = 30_000;
-exports.DEFAULT_RETRY_MAX_TOTAL_WAIT_MS = 120_000;
+const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
+const DEFAULT_CACHE_TTL_MS = 60000;
+exports.DEFAULT_NEGATIVE_CACHE_TTL_MS = 15000;
+exports.DEFAULT_RETRY_MAX_DELAY_MS = 30000;
+exports.DEFAULT_RETRY_MAX_TOTAL_WAIT_MS = 120000;
 exports.RETRY_AFTER_JITTER_PERCENT = 10;
 function normalizeHorizonUrl(baseUrl) {
     const trimmed = baseUrl.trim();
@@ -63645,8 +63615,8 @@ async function fetchHomeDomainIssuerAccount(horizonUrl, assetIssuer, options = {
         return null;
     }
 }
-const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
-const DEFAULT_POLL_INTERVAL_MS = 5_000;
+const DEFAULT_WAIT_TIMEOUT_MS = 120000;
+const DEFAULT_POLL_INTERVAL_MS = 5000;
 /**
  * Poll Horizon for an account until it becomes funded or the timeout budget
  * is exhausted. Only Horizon 404 ("not found") responses are treated as
@@ -64068,7 +64038,7 @@ async function fetchNetworkPassphrase(horizonUrl, options = {}) {
     }
     throw new Error(`Unable to fetch network passphrase from ${normalizedUrl}`);
 }
-const DEFAULT_FRIENDBOT_TIMEOUT_MS = 15_000;
+const DEFAULT_FRIENDBOT_TIMEOUT_MS = 15000;
 const ALLOWED_FRIENDBOT_HOSTS = new Set([
     'friendbot.stellar.org',
     'friendbot-testnet.stellar.org',
@@ -65372,7 +65342,7 @@ async function run() {
             : [];
     const horizonCacheTtlMs = (0, inputs_1.parseNumberInput)(core.getInput('horizon_cache_ttl_ms'), 60000, {
         min: 0,
-        max: 3_600_000,
+        max: 3600000,
     });
     const horizonMaxRequests = (0, inputs_1.parseNumberInput)(core.getInput('horizon_max_requests'), 0, {
         min: 0,
@@ -66979,7 +66949,6 @@ function isSafeExternalLink(url, policy) {
     return explainLinkRejection(url, policy) === null;
 }
 class LinkAllowlistError extends Error {
-    code;
     constructor(code, message) {
         super(message);
         this.code = code;
@@ -68052,7 +68021,7 @@ function redactValue(raw, depth = 0, ancestors = new Set()) {
  */
 exports.HORIZON_RETRY_SAMPLE_BURST = 3;
 /** Length of one sampling window for a key (Issue #924). */
-exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = 60_000;
+exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = 60000;
 /**
  * Sample repeated events by key so a burst of identical warnings does not
  * flood the Actions log (Issue #924).
@@ -68067,14 +68036,11 @@ exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = 60_000;
  * The clock is injectable so tests can drive windows without real waits.
  */
 class RepeatWarningSampler {
-    burst;
-    windowMs;
-    now;
-    groups = new Map();
     constructor(burst = exports.HORIZON_RETRY_SAMPLE_BURST, windowMs = exports.HORIZON_RETRY_SAMPLE_WINDOW_MS, now = () => Date.now()) {
         this.burst = burst;
         this.windowMs = windowMs;
         this.now = now;
+        this.groups = new Map();
         if (!Number.isInteger(burst) || burst < 0) {
             throw new RangeError('burst must be a non-negative integer');
         }
@@ -68175,7 +68141,6 @@ function formatRepeatSampleSummary(summary) {
     };
 }
 class StructuredLogger {
-    debugMode;
     constructor(debugMode = false) {
         this.debugMode = debugMode;
     }
@@ -69250,7 +69215,9 @@ function classifyOctokitStatus(statusCode, headers) {
  * with `actions/upload-artifact` or inline debug output.
  */
 class OctokitMetrics {
-    records = [];
+    constructor() {
+        this.records = [];
+    }
     /**
      * Wrap an Octokit call with latency and outcome tracking.
      *
@@ -69416,16 +69383,11 @@ function toCheckKind(value) {
         : 'other';
 }
 class MetricsCollector {
-    metrics = [];
-    counters = new Map();
-    timers = new Map();
-    jobOutcome;
-    /**
-     * Per-run correlation id (Issue #904). Kept as a top-level field of the
-     * summary — never as a metric tag — so it cannot become an unbounded
-     * label series.
-     */
-    correlationId;
+    constructor() {
+        this.metrics = [];
+        this.counters = new Map();
+        this.timers = new Map();
+    }
     /** Attach the per-run correlation id to the metrics summary (Issue #904). */
     setCorrelationId(id) {
         this.correlationId = id && id.trim() !== '' ? id.trim() : undefined;
@@ -69744,10 +69706,12 @@ exports.LATENCY_BUCKETS_MS = [50, 100, 250, 500, 1000, 2500, 5000, Infinity];
  * Export via `toSnapshot()` for inclusion in the metrics JSON artifact.
  */
 class HorizonLatencyHistogram {
-    samples = new Map([
-        ['primary', []],
-        ['fallback', []],
-    ]);
+    constructor() {
+        this.samples = new Map([
+            ['primary', []],
+            ['fallback', []],
+        ]);
+    }
     /**
      * Record a single latency observation for the given endpoint kind.
      * @param endpointKind  `'primary'` or `'fallback'`
@@ -69836,9 +69800,9 @@ exports.CHECK_LATENCY_OUTCOMES = ['pass', 'fail', 'invalid', 'error'];
  * under `rejected` instead of skewing the buckets.
  */
 class CheckLatencyHistogram {
-    stats = new Map();
-    rejectedCount = 0;
     constructor() {
+        this.stats = new Map();
+        this.rejectedCount = 0;
         this.reset();
     }
     static emptyStats() {
@@ -70012,8 +69976,6 @@ exports.BOOLEAN_OUTPUT_NAMES = Object.freeze([
  * value, so an unexpected object cannot leak into logs.
  */
 class BooleanOutputError extends TypeError {
-    outputName;
-    received;
     constructor(outputName, received) {
         super(`Output "${outputName}" expects a boolean (true/false, or legacy 1/0); received ${received}.`);
         this.outputName = outputName;
@@ -70187,7 +70149,7 @@ function formatConflictReportMarkdown(report) {
  * name, the `GITHUB_OUTPUT` file's own delimiter syntax, and any other
  * output written in the same step.
  */
-exports.MAX_OUTPUT_VALUE_BYTES = 900_000;
+exports.MAX_OUTPUT_VALUE_BYTES = 900000;
 /**
  * GitHub's documented limit for one step output value: 1 MiB, the same on
  * github.com and GHES. `MAX_OUTPUT_VALUE_BYTES` stays below it. See
@@ -70370,7 +70332,6 @@ function toActionOutputs(result, commentUrl, fullReportPath, extras = {}) {
 }
 /** Thrown before any `core.setOutput` call when a structured output is invalid. */
 class ActionOutputSchemaError extends Error {
-    violations;
     constructor(violations) {
         const summary = violations
             .map((violation) => `${violation.path}: ${violation.message}`)
@@ -70893,10 +70854,6 @@ exports.REASON_CODE_ISSUES_WRITE_MISSING = 'issues_write_missing';
  * it as an output before failing the job.
  */
 class PreflightError extends Error {
-    status;
-    /** Alias of `status`, kept for callers that read `statusCode`. */
-    statusCode;
-    reasonCode;
     constructor(message, status, reasonCode) {
         super(message);
         this.name = 'PreflightError';
@@ -72276,8 +72233,8 @@ async function exportOtlp(span) {
                             {
                                 name: span.name,
                                 kind: 1, // SPAN_KIND_INTERNAL
-                                startTimeUnixNano: String(span.startTimeMs * 1_000_000),
-                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1_000_000),
+                                startTimeUnixNano: String(span.startTimeMs * 1000000),
+                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1000000),
                                 status: {
                                     code: span.status === 'OK' ? 1 : span.status === 'ERROR' ? 2 : 0,
                                     message: span.error ?? '',
@@ -72604,8 +72561,6 @@ const links_1 = __nccwpck_require__(73346);
 // Rate Budget Tracker
 // ---------------------------------------------------------------------------
 class RateBudgetExhaustedError extends Error {
-    statusCode;
-    retryable;
     constructor(message) {
         super(message);
         this.name = 'RateBudgetExhaustedError';
@@ -72615,10 +72570,9 @@ class RateBudgetExhaustedError extends Error {
 }
 exports.RateBudgetExhaustedError = RateBudgetExhaustedError;
 class RateBudgetTracker {
-    maxRequests;
-    count = 0;
     constructor(maxRequests) {
         this.maxRequests = maxRequests;
+        this.count = 0;
     }
     /**
      * Records a request. Throws RateBudgetExhaustedError if the budget is exceeded.
@@ -72667,10 +72621,6 @@ exports.DEFAULT_RETRY_POLICY = {
  * are idempotent; closing a circuit that was not open does nothing.
  */
 class CircuitOpenDurationTracker {
-    circuitName;
-    metrics;
-    now;
-    openedAt;
     constructor(circuitName, metrics = metrics_1.globalMetrics, now = Date.now) {
         this.circuitName = circuitName;
         this.metrics = metrics;
@@ -72799,10 +72749,6 @@ function sleep(ms) {
  * Simple rate limiter to throttle requests.
  */
 class RateLimiter {
-    tokens;
-    capacity;
-    refillRatePerSecond;
-    lastRefillTime;
     /**
      * Create a rate limiter with token bucket algorithm.
      * @param capacity Maximum number of tokens (requests allowed per refill window)
@@ -72897,7 +72843,7 @@ async function retryWithBackoff(fn, policy = exports.DEFAULT_RETRY_POLICY, shoul
     throw lastError;
 }
 /** Default cap for Retry-After driven cooldowns (5 minutes). */
-exports.DEFAULT_MAX_RETRY_AFTER_MS = 300_000;
+exports.DEFAULT_MAX_RETRY_AFTER_MS = 300000;
 /**
  * Validate a millisecond duration option. Throws a `RangeError` with a stable
  * message for negative, NaN, or infinite values so misconfiguration fails
@@ -72943,30 +72889,29 @@ function assertDurationMs(name, value) {
  * instead of expiring early.
  */
 class CircuitBreaker {
-    state = 'closed';
-    consecutiveFailures = 0;
-    consecutiveSuccesses = 0;
-    openedAt = null;
-    lastErrorClass = null;
-    /** Issue #920: epoch ms before which no probe may run (Retry-After floor). */
-    retryAfterUntil = null;
-    /** Issue #888: in-flight probe count while in half-open state. */
-    halfOpenProbesInFlight = 0;
-    /** Issue #888: total rejections due to probe budget exhaustion. */
-    halfOpenProbeBudgetExhaustedCount = 0;
-    /** Issue #888: total probes that completed (resolved or rejected) in half-open. */
-    halfOpenProbesCompleted = 0;
-    failureThreshold;
-    recoveryTimeoutMs;
-    successThreshold;
-    halfOpenMaxProbes;
-    maxRetryAfterMs;
-    now;
-    onStateChange;
-    onProbeBudgetExhausted;
     constructor(options = {}) {
+        this.state = 'closed';
+        this.consecutiveFailures = 0;
+        this.consecutiveSuccesses = 0;
+        this.openedAt = null;
+        this.lastErrorClass = null;
+        /** Issue #920: epoch ms before which no probe may run (Retry-After floor). */
+        this.retryAfterUntil = null;
+        /** Issue #888: in-flight probe count while in half-open state. */
+        this.halfOpenProbesInFlight = 0;
+        /** Issue #888: total rejections due to probe budget exhaustion. */
+        this.halfOpenProbeBudgetExhaustedCount = 0;
+        /** Issue #888: total probes that completed (resolved or rejected) in half-open. */
+        this.halfOpenProbesCompleted = 0;
+        /**
+         * One-shot flag: set by `_recordFailure` when the circuit was half-open at
+         * the time of the failure (and was re-opened). Used by the `finally` block
+         * in `execute` to know it should still decrement `halfOpenProbesInFlight`
+         * even though `this.state` is now `'open'` by the time `finally` runs.
+         */
+        this._wasHalfOpenBeforeFailure = false;
         this.failureThreshold = options.failureThreshold ?? 5;
-        this.recoveryTimeoutMs = assertDurationMs('recoveryTimeoutMs', options.recoveryTimeoutMs ?? 30_000);
+        this.recoveryTimeoutMs = assertDurationMs('recoveryTimeoutMs', options.recoveryTimeoutMs ?? 30000);
         this.maxRetryAfterMs = assertDurationMs('maxRetryAfterMs', options.maxRetryAfterMs ?? exports.DEFAULT_MAX_RETRY_AFTER_MS);
         if (options.now !== undefined && typeof options.now !== 'function') {
             throw new TypeError('CircuitBreaker option now must be a function returning epoch milliseconds.');
@@ -73063,13 +73008,6 @@ class CircuitBreaker {
             }
         }
     }
-    /**
-     * One-shot flag: set by `_recordFailure` when the circuit was half-open at
-     * the time of the failure (and was re-opened). Used by the `finally` block
-     * in `execute` to know it should still decrement `halfOpenProbesInFlight`
-     * even though `this.state` is now `'open'` by the time `finally` runs.
-     */
-    _wasHalfOpenBeforeFailure = false;
     /**
      * Force-reset the circuit to closed state. Useful in tests and for manual
      * operator intervention.
@@ -73257,12 +73195,6 @@ function errorClassOf(err) {
  * request was fast-failed without reaching the underlying operation.
  */
 class CircuitOpenError extends Error {
-    /**
-     * Issue #920: milliseconds until the breaker will admit a probe, when
-     * known. Callers can surface this as a hint ("retry in ~Ns") without
-     * guessing the recovery timeout.
-     */
-    remainingCooldownMs;
     constructor(message, remainingCooldownMs) {
         super(message);
         this.name = 'CircuitOpenError';
@@ -74438,7 +74370,6 @@ function validateSarifSchema(sarif) {
 }
 /** Thrown by {@link writeSarifFile} when the document fails schema validation. */
 class SarifValidationError extends Error {
-    violations;
     constructor(violations) {
         super(`SARIF output failed SARIF 2.1.0 schema validation (${violations.length} violation(s)): ${violations.join('; ')}`);
         this.violations = violations;
@@ -76399,7 +76330,6 @@ exports.MAX_TEMPLATE_RENDERED_BYTES = 16 * 1024; // 16 KB
 exports.MAX_TEMPLATE_PLACEHOLDERS = 200;
 /** Error thrown when a template breaches a rendering limit (Issue #905). */
 class TemplateRenderError extends Error {
-    code;
     constructor(code, message) {
         super(`[${code}] ${message}`);
         this.name = 'TemplateRenderError';
@@ -76797,12 +76727,12 @@ function buildTomlFinalHostAliasKey(target) {
     return `toml-final-host:${normalizeTomlRequestUrl(target)}`;
 }
 /** Default stellar.toml cache TTL (1 hour), mirrors action.yml. */
-exports.DEFAULT_STELLAR_TOML_CACHE_TTL_MS = 3_600_000;
+exports.DEFAULT_STELLAR_TOML_CACHE_TTL_MS = 3600000;
 /**
  * Upper bound on the stellar.toml cache TTL (24 hours). Larger values are
  * clamped so a typo cannot keep a poisoned entry alive indefinitely.
  */
-exports.MAX_STELLAR_TOML_CACHE_TTL_MS = 86_400_000;
+exports.MAX_STELLAR_TOML_CACHE_TTL_MS = 86400000;
 /**
  * Hard ceiling on a stellar.toml body (256 KB). `maxBodyBytes` may lower the
  * cap but can never raise it, so a misconfiguration cannot turn the fetch
@@ -77586,8 +77516,8 @@ async function exportOtlp(span) {
                             {
                                 name: span.name,
                                 kind: 1, // SPAN_KIND_INTERNAL
-                                startTimeUnixNano: String(span.startTimeMs * 1_000_000),
-                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1_000_000),
+                                startTimeUnixNano: String(span.startTimeMs * 1000000),
+                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1000000),
                                 status: {
                                     code: span.status === 'OK' ? 1 : span.status === 'ERROR' ? 2 : 0,
                                     message: span.error ?? '',
