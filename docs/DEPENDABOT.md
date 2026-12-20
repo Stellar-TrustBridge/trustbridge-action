@@ -59,6 +59,34 @@ When reviewing and merging Dependabot PRs affecting runtime dependencies, mainta
 - Rebuild locally with `npm run build` and commit `dist/` on Dependabot branches before merge.
 - Optional auto-build pattern: Maintainers may add a branch-protection trigger or GitHub Action that runs `npm run build` on `dependabot/*` branches and pushes the updated `dist/` back to the pull request before merging.
 
+## Security Audit Remediation (transitive dependencies)
+
+`npm audit --omit=dev` is run against `main` as part of the release gate. When a
+high-severity advisory is reported for a **transitive** dependency (for example
+`@fastify/busboy <=3.2.1`, pulled in through the HTTP client stack), the
+suggested `npm audit fix` requires `--force` because the fix is a breaking
+upgrade of the parent package.
+
+Maintainers must remediate transitive advisories as follows:
+
+1. **Identify the parent package**: run `npm ls <vulnerable-package>` (e.g.
+   `npm ls @fastify/busboy`) to find which direct dependency pulls it in.
+2. **Upgrade the parent**: bump the parent package in `package.json` to a
+   version whose dependency range resolves to a fixed release of the
+   vulnerable package, then regenerate `package-lock.json`.
+3. **Verify the audit is clean**: `npm audit --omit=dev` must report no
+   high/critical advisories for the affected package.
+4. **Rebuild `dist/`**: run `npm run build` and commit `dist/index.js` so the
+   shipped bundle contains the fixed dependency.
+5. **Run the full test suite**: `npm test` must pass; record any behaviour
+   changes in the PR description.
+6. **Update the license report**: if the dependency tree changed, regenerate
+   `docs/LICENSE_REPORT.md` so it stays aligned with `package-lock.json`.
+
+Do not merge a `--force` audit fix without the parent upgrade, the `dist/`
+rebuild, and a passing test run — a forced lockfile change without a rebuilt
+bundle leaves the vulnerable code in the shipped Action.
+
 ## GitHub Actions SHA Pinning
 
 All third-party GitHub Actions used in `.github/workflows/` and
