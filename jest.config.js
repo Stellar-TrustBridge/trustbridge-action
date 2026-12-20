@@ -28,6 +28,9 @@ module.exports = {
       lines: 70,
       statements: 70,
     },
+    './src/sarifSchema.ts': {
+      branches: 80,
+    },
   },
   clearMocks: true,
 };

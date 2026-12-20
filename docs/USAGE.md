@@ -3216,14 +3216,13 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-### Dead code cleanup
+### Source code pointers for errors and validation
 
-Removed duplicate/orphaned modules:
-
-- `src/error-log.ts` — was a duplicate of `src/horizon.ts`
-- `src/validator.ts` — was a duplicate of `src/metrics.ts`
-
-**Migration:** No action needed. These modules were not exposed in the public API and existing workflows are unaffected.
+Structured log formatting and redaction are implemented in
+[`src/logger.ts`](../src/logger.ts); reusable input validation is implemented
+in [`src/validation.ts`](../src/validation.ts). For the runtime behavior and
+operator guidance, see [structured log wrappers](ERROR_HANDLING.md#structured-log-wrappers-issue-1047)
+and [input validation errors](ERROR_HANDLING.md#input-validation-errors).
 
 ### GitHub Checks API for required status gates
 
@@ -3662,7 +3661,7 @@ Receivers MUST treat a `truncated: true` payload as a **partial** signal, not a 
 
 #### Redaction policy (Issue #675)
 
-Every Stellar identifier is redacted to `first4…last4` before the payload leaves the runner, and before it is written to the debug log. This covers `stellar_address`, `assets[].asset_issuer`, and any address inside a `result.checks[].label`. It applies to classic G-accounts and to 56-character Soroban C-contract ids alike. The match uses the same StrKey rule as `validation.ts` (`C` + 55 base32 characters). An id glued to other text (for example `sac_CAAA…`) is still redacted. With `debug_mode: true` the action logs the outbound JSON, and no full 56-character G- or C-address appears in it. Receivers that hash the address therefore see only the redacted form; use `repository` + `issue_number` as the stable correlation key.
+Every Stellar identifier is redacted to `first4…last4` before the payload leaves the runner, and before it is written to the debug log. This covers `stellar_address`, `assets[].asset_issuer`, and any address inside a `result.checks[].label`. It applies to classic G-accounts and to 56-character Soroban C-contract ids alike. The match uses the same StrKey rule as [`src/validation.ts`](../src/validation.ts) (`C` + 55 base32 characters). An id glued to other text (for example `sac_CAAA…`) is still redacted. With `debug_mode: true` the action logs the outbound JSON, and no full 56-character G- or C-address appears in it. Receivers that hash the address therefore see only the redacted form; use `repository` + `issue_number` as the stable correlation key. See [invalid Stellar address](ERROR_HANDLING.md#invalid-stellar-address) for runtime validation behavior.
 
 **Golden fixture:** `__tests__/fixtures/webhook-payload.json` contains a canonical example of a passing-run payload and is imported by `webhook.test.ts` to verify structural compliance.
 
@@ -4221,12 +4220,12 @@ Tests validate:
 - **Fail-open:** Permission errors logged as warnings, validation continues
 - **Testing:** Checks API mocked for unit tests (no live GitHub integration required)
 
-### Cleanup — Dead Code Removal
+### Current source locations
 
-- **Removed:** `src/error-log.ts` (duplicate of `src/horizon.ts`)
-- **Removed:** `src/validator.ts` (duplicate of `src/metrics.ts`)
-- **Impact:** Zero; these modules were not part of the public API
-- **Verify:** `npm run build && npm test` confirm no imports of deleted modules
+For current implementation pointers, structured logging lives in
+[`src/logger.ts`](../src/logger.ts) and reusable input validation lives in
+[`src/validation.ts`](../src/validation.ts). See the [error handling guide](ERROR_HANDLING.md)
+for their user- and operator-facing behavior.
 
 
 ---

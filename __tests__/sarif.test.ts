@@ -383,3 +383,206 @@ describe('validateAgainstJsonSchema error cap (Issue #1049)', () => {
     expect(errors[errors.length - 1]).toBe(SARIF_SCHEMA_TRUNCATION_MARKER);
   });
 });
+
+describe('validateAgainstJsonSchema schema keywords', () => {
+  const validate = (value: unknown, schema: JsonSchema): string[] =>
+    validateAgainstJsonSchema(value, schema);
+
+  it('loads and caches the vendored SARIF schema, whose keywords are all supported or annotations', () => {
+    const schema = loadSarifJsonSchema();
+    expect(loadSarifJsonSchema()).toBe(schema);
+    expect(fs.existsSync(path.join(__dirname, '..', 'schemas', SARIF_SCHEMA_FILE))).toBe(true);
+
+    const keywords = new Set<string>();
+    const visitSchema = (node: unknown): void => {
+      if (node === null || typeof node !== 'object' || Array.isArray(node)) return;
+      const current = node as Record<string, unknown>;
+      Object.keys(current).forEach((keyword) => keywords.add(keyword));
+      for (const container of ['definitions', 'properties']) {
+        const children = current[container];
+        if (children !== null && typeof children === 'object' && !Array.isArray(children)) {
+          Object.values(children).forEach(visitSchema);
+        }
+      }
+      if (current.items !== null && typeof current.items === 'object') {
+        if (Array.isArray(current.items)) current.items.forEach(visitSchema);
+        else visitSchema(current.items);
+      }
+      if (current.additionalProperties !== null && typeof current.additionalProperties === 'object') {
+        visitSchema(current.additionalProperties);
+      }
+      for (const combinator of ['anyOf', 'oneOf']) {
+        const branches = current[combinator];
+        if (Array.isArray(branches)) branches.forEach(visitSchema);
+      }
+    };
+    visitSchema(schema);
+    for (const keyword of keywords) {
+      expect([...SUPPORTED_SCHEMA_KEYWORDS, ...ANNOTATION_SCHEMA_KEYWORDS]).toContain(keyword);
+    }
+  });
+
+  it('accepts a generated SARIF document and reports required-property failures', () => {
+    const schema = loadSarifJsonSchema();
+    expect(validate(buildSarifDocument(makeOutcome()), schema)).toEqual([]);
+    expect(validate({}, schema)).toEqual(
+      expect.arrayContaining([
+        '$: missing required property "version"',
+        '$: missing required property "runs"',
+      ]),
+    );
+  });
+
+  it('checks scalar types, unions, enums, numeric bounds, patterns, and formats', () => {
+    const schema: JsonSchema = {
+      type: ['object', 'null'],
+      properties: {
+        name: { type: 'string', pattern: '^[A-Z]+$', enum: ['OK', 'PASS'] },
+        count: { type: 'integer', minimum: 1, maximum: 3 },
+        ratio: { type: 'number', minimum: 0, maximum: 1 },
+        active: { type: 'boolean' },
+        endpoint: { type: 'string', format: 'uri' },
+        created: { type: 'string', format: 'date-time' },
+        note: { type: 'string', format: 'unknown-format' },
+      },
+    };
+    const valid = {
+      name: 'OK',
+      count: 2,
+      ratio: 0.5,
+      active: false,
+      endpoint: 'https://example.com',
+      created: '2024-01-02T03:04:05Z',
+      note: 'unrestricted',
+    };
+    expect(validate(valid, schema)).toEqual([]);
+    expect(validate(null, schema)).toEqual([]);
+
+    const errors = validate(
+      {
+        name: 'bad',
+        count: 0,
+        ratio: 2,
+        active: 'false',
+        endpoint: 'not a uri',
+        created: 'not a date',
+      },
+      schema,
+    );
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        '$.name: must be one of "OK", "PASS"',
+        '$.name: must match pattern ^[A-Z]+$',
+        '$.count: must be >= 1',
+        '$.ratio: must be <= 1',
+        '$.active: must be of type boolean',
+        '$.endpoint: must be a valid uri',
+        '$.created: must be a valid date-time',
+      ]),
+    );
+    expect(validate(4, { type: ['string', 'null'] })).toContain(
+      '$: must be of type string | null',
+    );
+    expect(validate(1, { type: 'unsupported' })).toContain(
+      '$: must be of type unsupported',
+    );
+    expect(validate(Infinity, { type: 'number' })).toContain('$: must be of type number');
+    expect(validate({ b: 2, a: 1 }, { enum: [{ a: 1, b: 2 }] })).toEqual([]);
+    expect(
+      validate([{ b: 2, a: 1 }, { a: 1, b: 2 }], {
+        type: 'array',
+        uniqueItems: true,
+      }),
+    ).toContain('$[1]: duplicate item (uniqueItems)');
+  });
+
+  it('validates nested arrays, tuples, minimum length, and unique items', () => {
+    const schema: JsonSchema = {
+      type: 'array',
+      minItems: 2,
+      uniqueItems: true,
+      items: {
+        type: 'array',
+        items: [{ type: 'string' }, { type: 'integer' }],
+      },
+    };
+    expect(validate([['a', 1], ['b', 2]], schema)).toEqual([]);
+    const errors = validate([['a', 'wrong'], ['a', 'wrong']], schema);
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        '$[0][1]: must be of type integer',
+        '$[1]: duplicate item (uniqueItems)',
+      ]),
+    );
+    expect(validate([], schema)).toContain('$: must contain at least 2 item(s)');
+    expect(validate(['bad'], { type: 'array', items: { type: 'string' } })).toEqual([]);
+    expect(validate([1], { type: 'array', items: { type: 'string' } })).toContain(
+      '$[0]: must be of type string',
+    );
+  });
+
+  it('checks required and declared properties, plus false or schema-valued additionalProperties', () => {
+    const schema: JsonSchema = {
+      type: 'object',
+      required: ['known', 'missing'],
+      properties: { known: { type: 'string' } },
+      additionalProperties: { type: 'integer' },
+    };
+    expect(validate({ known: 'ok', extra: 1 }, schema)).toEqual(
+      ['$: missing required property "missing"'],
+    );
+    expect(validate({ known: 1, extra: 'bad' }, schema)).toEqual(
+      expect.arrayContaining([
+        '$.known: must be of type string',
+        '$.extra: must be of type integer',
+        '$: missing required property "missing"',
+      ]),
+    );
+    expect(validate({ known: 'ok', extra: true }, { additionalProperties: false })).toContain(
+      '$: unexpected property "extra"',
+    );
+    expect(validate({ arbitrary: 1 }, { additionalProperties: true })).toEqual([]);
+    expect(
+      validate({ 'not-a-key': 'bad' }, { additionalProperties: { type: 'number' } }),
+    ).toContain('$["not-a-key"]: must be of type number');
+  });
+
+  it('resolves local references, escaping pointer segments and ignoring ref siblings', () => {
+    const schema: JsonSchema = {
+      definitions: {
+        'name/value~': { type: 'string' },
+      },
+      properties: {
+        name: { $ref: '#/definitions/name~1value~0', type: 'number' },
+      },
+    };
+    expect(validate({ name: 'ok' }, schema)).toEqual([]);
+    expect(validate({ name: 1 }, schema)).toContain('$.name: must be of type string');
+    expect(validate(1, { $ref: '#/missing' })).toContain(
+      '$: unresolvable schema reference "#/missing"',
+    );
+    expect(validate(1, { $ref: 'external.json#/schema' })).toContain(
+      '$: unresolvable schema reference "external.json#/schema"',
+    );
+    expect(
+      validate(1, {
+        definitions: { scalar: 'not a schema object' },
+        $ref: '#/definitions/scalar/deeper',
+      }),
+    ).toContain('$: unresolvable schema reference "#/definitions/scalar/deeper"');
+  });
+
+  it('evaluates anyOf and oneOf without leaking errors from rejected branches', () => {
+    expect(validate('ok', { anyOf: [{ type: 'number' }, { type: 'string' }] })).toEqual([]);
+    expect(validate(true, { anyOf: [{ type: 'number' }, { type: 'string' }] })).toContain(
+      '$: must match at least one schema in anyOf',
+    );
+    expect(validate('ok', { oneOf: [{ type: 'number' }, { type: 'string' }] })).toEqual([]);
+    expect(validate(true, { oneOf: [{ type: 'number' }, { type: 'string' }] })).toContain(
+      '$: must match exactly one schema in oneOf (matched 0)',
+    );
+    expect(validate(1, { oneOf: [{ type: 'number' }, { minimum: 0 }] })).toContain(
+      '$: must match exactly one schema in oneOf (matched 2)',
+    );
+  });
+});
