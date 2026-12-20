@@ -124,6 +124,19 @@ Examples that fail:
 
 ---
 
+## SARIF output validation failures
+
+When `sarif_output_path` is configured, TrustBridge validates the generated
+SARIF document against the vendored SARIF 2.1.0 schema before writing it. A
+schema violation raises `SarifValidationError`; the output file is not
+created, and the error's `violations` list identifies the failing JSON paths.
+At most 50 violations are reported. If more are found, the final entry says
+that the list was truncated; correct the reported issues and rerun to see any
+remaining problems. See [SARIF output schema validation](SCHEMA.md#sarif-output-schema-validation)
+for the supported schema behavior.
+
+---
+
 ## Horizon errors
 
 ### 404 — Account not funded
