@@ -23,6 +23,8 @@
  * so every outbound fetch goes through the same SSRF gate.
  */
 
+import { Readable } from 'stream';
+import { resolveOutboundFetch } from './proxy';
 import { promises as dnsPromises } from 'dns';
 import { isIP } from 'net';
 
@@ -302,6 +304,19 @@ export async function checkResolvedAddresses(
   return { blocked: false };
 }
 
+/** Reader over a web stream (global fetch) or a Node stream (proxied node-fetch). */
+function getBodyReader(body: unknown): ReadableStreamDefaultReader<Uint8Array> | undefined {
+  if (!body) return undefined;
+  if (typeof (body as ReadableStream<Uint8Array>).getReader === 'function') {
+    return (body as ReadableStream<Uint8Array>).getReader();
+  }
+  if (typeof (body as NodeJS.ReadableStream).pipe === 'function') {
+    const web = Readable.toWeb(body as Readable) as unknown as ReadableStream<Uint8Array>;
+    return web.getReader();
+  }
+  return undefined;
+}
+
 export interface SSRFFetchOptions {
   /**
    * Maximum allowed response body size in bytes. Default: 256 KB.
@@ -442,7 +457,7 @@ export async function fetchSSRFSafe(
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
-      const response = await fetch(currentUrl, {
+      const response = await resolveOutboundFetch()(currentUrl, {
         signal: controller.signal,
         redirect: 'manual',
         headers: {
@@ -531,7 +546,7 @@ export async function fetchSSRFSafe(
         };
       }
 
-      const reader = response.body?.getReader();
+      const reader = getBodyReader(response.body);
       if (!reader) {
         return { ok: false, error: 'Response body is not readable', status: response.status };
       }

@@ -56,6 +56,7 @@
  * See docs/USAGE.md#opentelemetry-tracing for the full guide.
  */
 
+import { resolveOutboundFetch } from './proxy';
 import * as core from '@actions/core';
 import { redactStellarAddress, redactHorizonUrl, redactString } from './logger';
 
@@ -638,7 +639,7 @@ async function exportOtlp(span: TraceSpan): Promise<void> {
   };
 
   const url = endpoint.replace(/\/$/, '') + '/v1/traces';
-  await fetch(url, {
+  await resolveOutboundFetch()(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(otlpPayload),
