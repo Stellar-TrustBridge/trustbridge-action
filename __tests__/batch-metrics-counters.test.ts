@@ -5,7 +5,12 @@ import { runBatchValidation, buildBatchSummary } from '../src/batch';
 import { CheckConfig } from '../src/checks';
 import * as horizon from '../src/horizon';
 import { globalMetrics } from '../src/metrics';
-import { RateBudgetExhaustedError } from '../src/resilience';
+import {
+  RateBudgetExhaustedError,
+  CircuitBreaker,
+  computeBackoffDelay,
+  RetryBudget,
+} from '../src/resilience';
 
 jest.mock('@actions/core');
 jest.mock('../src/horizon', () => ({
@@ -86,5 +91,60 @@ describe('batch pass/fail counters (#777)', () => {
     expect(counters()).toEqual({ passed: 1, failed: 2 });
     const { passed, failed } = counters();
     expect(passed + failed).toBe(results.length);
+  });
+});
+
+describe('resilience branch coverage (#1154)', () => {
+  it('transitions circuit breaker closed -> open -> half-open -> closed', () => {
+    const breaker = new CircuitBreaker({ failureThreshold: 2, resetTimeoutMs: 1000 });
+
+    expect(breaker.getState()).toBe('closed');
+    breaker.recordFailure();
+    expect(breaker.getState()).toBe('closed');
+    breaker.recordFailure();
+    expect(breaker.getState()).toBe('open');
+
+    // While open, calls are rejected until the reset timeout elapses.
+    expect(breaker.canRequest()).toBe(false);
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    expect(breaker.canRequest()).toBe(true);
+    expect(breaker.getState()).toBe('half-open');
+
+    // A success in half-open closes the breaker again.
+    breaker.recordSuccess();
+    expect(breaker.getState()).toBe('closed');
+    (Date.now as jest.Mock).mockRestore();
+  });
+
+  it('re-opens the circuit breaker when half-open probe fails', () => {
+    const breaker = new CircuitBreaker({ failureThreshold: 1, resetTimeoutMs: 1000 });
+    breaker.recordFailure();
+    expect(breaker.getState()).toBe('open');
+
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    expect(breaker.canRequest()).toBe(true);
+    expect(breaker.getState()).toBe('half-open');
+
+    breaker.recordFailure();
+    expect(breaker.getState()).toBe('open');
+    (Date.now as jest.Mock).mockRestore();
+  });
+
+  it('keeps backoff jitter within documented bounds', () => {
+    const base = 100;
+    const max = 5000;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const delay = computeBackoffDelay(attempt, base, max);
+      expect(delay).toBeGreaterThanOrEqual(0);
+      expect(delay).toBeLessThanOrEqual(max);
+    }
+  });
+
+  it('exhausts the retry budget and surfaces RateBudgetExhaustedError', () => {
+    const budget = new RetryBudget({ maxRetries: 2 });
+    expect(budget.tryConsume()).toBe(true);
+    expect(budget.tryConsume()).toBe(true);
+    expect(budget.tryConsume()).toBe(false);
+    expect(() => budget.consumeOrThrow()).toThrow(RateBudgetExhaustedError);
   });
 });

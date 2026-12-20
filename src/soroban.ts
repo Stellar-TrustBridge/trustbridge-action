@@ -10,6 +10,7 @@
  */
 
 import fetch from 'node-fetch';
+import { createProxiedFetch } from './proxy';
 import { classifyAssetIssuer, isSorobanContractIssuer, type AssetIssuerKind } from './assets';
 
 /** Errors thrown by the contract registry client. */
@@ -132,7 +133,7 @@ export async function fetchSorobanNetworkPassphrase(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: import('node-fetch').Response;
   try {
-    response = await fetch(sorobanRpcUrl, {
+    response = await (createProxiedFetch() ?? fetch)(sorobanRpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getNetwork' }),
@@ -235,7 +236,7 @@ export async function lookupAddressFromContract(
 
   let response: import('node-fetch').Response;
   try {
-    response = await fetch(sorobanRpcUrl, {
+    response = await (createProxiedFetch() ?? fetch)(sorobanRpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -384,7 +385,7 @@ export async function contractExistsOnChain(
   let response: import('node-fetch').Response;
 
   try {
-    response = await fetch(sorobanRpcUrl, {
+    response = await (createProxiedFetch() ?? fetch)(sorobanRpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -678,7 +679,7 @@ export async function fetchSacContractMetadata(
 
   let response: import('node-fetch').Response;
   try {
-    response = await fetch(`${baseUrl}/contracts/${trimmed}`, {
+    response = await (createProxiedFetch() ?? fetch)(`${baseUrl}/contracts/${trimmed}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: controller.signal as never,

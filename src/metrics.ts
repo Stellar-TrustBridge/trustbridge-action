@@ -720,6 +720,8 @@ export interface JobSummaryReport {
    * `undefined` when none was recorded yet.
    */
   jobOutcome?: JobOutcome;
+  /** Ledger freshness probe outcome (Issue #1078); set by the caller when the guard ran. */
+  ledgerFreshness?: { status: 'ok' | 'stale' | 'unknown'; lagSeconds: number | null; blocked: boolean };
 }
 
 /**

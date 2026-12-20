@@ -135,6 +135,65 @@ describe('interpolateTemplate missing-locale-key fallback', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Placeholder interpolation edge cases (Issue #1156)
+// ---------------------------------------------------------------------------
+
+describe('interpolateTemplate placeholder interpolation edge cases', () => {
+  const ctx: TemplateContext = {
+    account: 'GABC',
+    asset: 'USDC',
+    issuer: 'GISSUER',
+    network: 'testnet',
+    horizon: 'https://horizon-testnet.stellar.org',
+    status: '✅',
+    locale: 'en',
+  };
+
+  it('leaves a template with no placeholders untouched', () => {
+    expect(interpolateTemplate('plain text, no tokens', ctx)).toBe('plain text, no tokens');
+  });
+
+  it('resolves an unknown non-locale placeholder to empty string', () => {
+    expect(interpolateTemplate('[{{unknownField}}]', ctx)).toBe('[]');
+  });
+
+  it('resolves an empty non-locale placeholder to empty string', () => {
+    expect(interpolateTemplate('[{{}}]', ctx)).toBe('[]');
+  });
+
+  it('resolves a known non-locale placeholder to its context value', () => {
+    expect(interpolateTemplate('{{account}}/{{asset}}', ctx)).toBe('GABC/USDC');
+  });
+
+  it('handles repeated placeholders of the same key', () => {
+    expect(interpolateTemplate('{{account}}-{{account}}', ctx)).toBe('GABC-GABC');
+  });
+
+  it('handles adjacent placeholders with no separator', () => {
+    expect(interpolateTemplate('{{account}}{{asset}}', ctx)).toBe('GABCUSDC');
+  });
+
+  it('handles a placeholder at the very start and end of the template', () => {
+    expect(interpolateTemplate('{{account}} middle {{asset}}', ctx)).toBe('GABC middle USDC');
+  });
+
+  it('does not treat a lone opening brace as a placeholder', () => {
+    expect(interpolateTemplate('{not a placeholder}', ctx)).toBe('{not a placeholder}');
+  });
+
+  it('resolves a locale placeholder for a partially translated locale via English fallback', () => {
+    // Any supported locale must resolve the key; if a pack is partial the
+    // English value is used rather than leaving the placeholder unresolved.
+    for (const locale of SUPPORTED_LOCALES) {
+      const result = interpolateTemplate('{{locale:resultsHeading}}', { ...ctx, locale });
+      expect(result).not.toContain('{{');
+      expect(result).not.toContain('undefined');
+      expect(result.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Multi-check summary rendering: every locale, boundary check counts
 // ---------------------------------------------------------------------------
 
