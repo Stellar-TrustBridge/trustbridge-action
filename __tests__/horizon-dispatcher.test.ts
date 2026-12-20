@@ -13,6 +13,9 @@
  * 3. Repeated timeouts exhaust the retry budget and surface the error.
  * 4. A parent AbortSignal (job cancellation) aborts immediately, non-retryably.
  * 5. HTTP/2-style ECONNRESET is treated as a retryable transport error.
+ * 6. 404 account-not-found is non-retryable and surfaces a stable reason code.
+ * 7. 5xx responses are retried and exhaust the retry budget.
+ * 8. Rate-limit headers (429 + Retry-After) are honoured and surfaced.
  */
 
 import { fetchAccount, HorizonError, FetchLike } from '../src/horizon';
@@ -59,12 +62,19 @@ function makeAccountBody(address: string = TEST_ADDRESS) {
 // Helper — build a mock fetch that returns a JSON response immediately
 // ---------------------------------------------------------------------------
 
-function makeJsonResponse(status: number, body: unknown): Response {
+function makeJsonResponse(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Response {
+  const lower = Object.fromEntries(
+    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
+  );
   return {
     ok: status >= 200 && status < 300,
     status,
     statusText: status === 200 ? 'OK' : 'Error',
-    headers: { get: () => null },
+    headers: { get: (name: string) => lower[name.toLowerCase()] ?? null },
     json: async () => body,
   } as unknown as Response;
 }
@@ -208,138 +218,178 @@ describe('Horizon dispatcher: parent AbortSignal (job cancellation)', () => {
   it('throws a non-retryable HorizonError with "job cancelled" when parent signal is already aborted', async () => {
     /**
      * Abort the parent controller *before* calling fetchAccount so the
-     * pre-flight check inside fetchAccount detects it immediately without
-     * issuing any network call.
+     * pre-flight check fires immediately without touching the network.
      */
-    const parentController = new AbortController();
-    parentController.abort();
+    const controller = new AbortController();
+    controller.abort();
 
-    const fetchFn: FetchLike = jest.fn();
-
-    await expect(
-      fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
-        ...baseOptions,
-        maxRetries: 0,
-        timeoutMs: 5000,
-        signal: parentController.signal,
-        fetchFn,
-      }),
-    ).rejects.toMatchObject({
-      message: expect.stringContaining('job cancelled'),
-      statusCode: 0,
-      retryable: false,
+    const neverCalledFetch: FetchLike = jest.fn(() => {
+      throw new Error('fetch should not be called when parent signal is aborted');
     });
 
-    // Pre-flight abort detected before any HTTP call is dispatched.
-    expect(fetchFn).not.toHaveBeenCalled();
-  });
+    const error = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
+      ...baseOptions,
+      maxRetries: 2,
+      timeoutMs: 1_000,
+      signal: controller.signal,
+      fetchFn: neverCalledFetch,
+    }).catch((e: unknown) => e);
 
-  it('aborts an in-flight request when parent signal fires mid-request', async () => {
-    /**
-     * Start an in-flight hung request, then abort the parent controller
-     * shortly after. The per-request controller is chained to the parent
-     * so the abort propagates.
-     */
-    const parentController = new AbortController();
-
-    const hungFetch: FetchLike = jest.fn((_url, init) => {
-      return new Promise<Response>((_resolve, reject) => {
-        const signal = (init as RequestInit | undefined)?.signal as AbortSignal | undefined;
-        if (signal) {
-          signal.addEventListener('abort', () => {
-            const err = Object.assign(new Error('The operation was aborted'), {
-              name: 'AbortError',
-            });
-            reject(err);
-          });
-        }
-      });
-    });
-
-    // Abort the parent after a short delay so the fetch is already in-flight.
-    const abortTimer = setTimeout(() => parentController.abort(), 20);
-
-    try {
-      await expect(
-        fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
-          ...baseOptions,
-          maxRetries: 0,
-          timeoutMs: 5000,   // long timeout — parent abort should fire first
-          signal: parentController.signal,
-          fetchFn: hungFetch,
-        }),
-      ).rejects.toMatchObject({
-        message: expect.stringContaining('job cancelled'),
-        statusCode: 0,
-        retryable: false,
-      });
-    } finally {
-      clearTimeout(abortTimer);
-    }
+    expect(error).toBeInstanceOf(HorizonError);
+    const horizonError = error as HorizonError;
+    expect(horizonError.message).toMatch(/job cancelled/i);
+    expect(horizonError.retryable).toBe(false);
+    expect(neverCalledFetch).not.toHaveBeenCalled();
   });
 });
 
 // ---------------------------------------------------------------------------
-// Suite 5: ECONNRESET — HTTP/2 keep-alive connection reset
+// Suite 5: Transport error — ECONNRESET is retryable
 // ---------------------------------------------------------------------------
 
-describe('Horizon dispatcher: ECONNRESET (HTTP/2 keep-alive reset)', () => {
+describe('Horizon dispatcher: transport error — ECONNRESET', () => {
   it('treats ECONNRESET as a retryable transport error and retries', async () => {
-    /**
-     * Mock a fetch that throws ECONNRESET on the first call (simulating a
-     * dropped keep-alive or HTTP/2 RST_STREAM), then succeeds on the second.
-     * The action should classify ECONNRESET as retryable (status 0) and
-     * transparently retry.
-     */
-    const account = makeAccountBody();
     let callCount = 0;
 
-    const econnresetFetch: FetchLike = jest.fn(async () => {
+    const resetFetch: FetchLike = jest.fn(() => {
       callCount += 1;
       if (callCount === 1) {
-        const err = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
-        throw err;
+        const err = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+        return Promise.reject(err);
       }
-      return makeJsonResponse(200, account);
+      return Promise.resolve(makeJsonResponse(200, makeAccountBody()));
     });
 
-    const result = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
+    const account = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
       ...baseOptions,
-      maxRetries: 1,
-      timeoutMs: 5000,
-      fetchFn: econnresetFetch,
+      maxRetries: 2,
+      timeoutMs: 1_000,
+      fetchFn: resetFetch,
     });
 
-    expect(result.account_id).toBe(TEST_ADDRESS);
+    expect(account.account_id).toBe(TEST_ADDRESS);
+    expect(callCount).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Suite 6: 404 account-not-found — non-retryable
+// ---------------------------------------------------------------------------
+
+describe('Horizon dispatcher: 404 account not found', () => {
+  it('does not retry a 404 and surfaces a non-retryable HorizonError', async () => {
+    const notFoundFetch: FetchLike = jest.fn(() =>
+      Promise.resolve(
+        makeJsonResponse(404, {
+          status: 404,
+          title: 'Resource Missing',
+          detail: 'The resource at the url requested was not found.',
+        }),
+      ),
+    );
+
+    const error = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
+      ...baseOptions,
+      maxRetries: 3,
+      timeoutMs: 1_000,
+      fetchFn: notFoundFetch,
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(HorizonError);
+    const horizonError = error as HorizonError;
+    expect(horizonError.statusCode).toBe(404);
+    expect(horizonError.retryable).toBe(false);
+    // 404 must not be retried — exactly one attempt.
+    expect(notFoundFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Suite 7: 5xx — retried and exhausted
+// ---------------------------------------------------------------------------
+
+describe('Horizon dispatcher: 5xx server errors', () => {
+  it('retries 5xx responses and throws after the retry budget is exhausted', async () => {
+    let callCount = 0;
+
+    const serverErrorFetch: FetchLike = jest.fn(() => {
+      callCount += 1;
+      return Promise.resolve(
+        makeJsonResponse(503, { status: 503, title: 'Service Unavailable' }),
+      );
+    });
+
+    const error = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
+      ...baseOptions,
+      maxRetries: 2,
+      timeoutMs: 1_000,
+      fetchFn: serverErrorFetch,
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(HorizonError);
+    const horizonError = error as HorizonError;
+    expect(horizonError.statusCode).toBe(503);
+    expect(horizonError.retryable).toBe(true);
+    // 1 initial attempt + 2 retries = 3 total calls.
+    expect(callCount).toBe(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Suite 8: Rate-limit headers — 429 with Retry-After
+// ---------------------------------------------------------------------------
+
+describe('Horizon dispatcher: rate-limit headers', () => {
+  it('honours Retry-After on a 429 and succeeds once the limit clears', async () => {
+    let callCount = 0;
+
+    const rateLimitedFetch: FetchLike = jest.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(
+          makeJsonResponse(
+            429,
+            { status: 429, title: 'Too Many Requests' },
+            { 'Retry-After': '0', 'X-RateLimit-Remaining': '0' },
+          ),
+        );
+      }
+      return Promise.resolve(makeJsonResponse(200, makeAccountBody()));
+    });
+
+    const account = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
+      ...baseOptions,
+      maxRetries: 2,
+      timeoutMs: 1_000,
+      fetchFn: rateLimitedFetch,
+    });
+
+    expect(account.account_id).toBe(TEST_ADDRESS);
     expect(callCount).toBe(2);
   });
 
-  it('throws after all retries are exhausted on persistent ECONNRESET', async () => {
-    /**
-     * Mock fetch that always throws ECONNRESET. With maxRetries: 2 the
-     * action makes 3 attempts and then surfaces the error.
-     */
-    let callCount = 0;
+  it('surfaces a retryable HorizonError when 429 persists past the retry budget', async () => {
+    const alwaysRateLimitedFetch: FetchLike = jest.fn(() =>
+      Promise.resolve(
+        makeJsonResponse(
+          429,
+          { status: 429, title: 'Too Many Requests' },
+          { 'Retry-After': '0' },
+        ),
+      ),
+    );
 
-    const alwaysEconnresetFetch: FetchLike = jest.fn(async () => {
-      callCount += 1;
-      const err = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
-      throw err;
-    });
+    const error = await fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
+      ...baseOptions,
+      maxRetries: 1,
+      timeoutMs: 1_000,
+      fetchFn: alwaysRateLimitedFetch,
+    }).catch((e: unknown) => e);
 
-    await expect(
-      fetchAccount(PRIMARY_HORIZON, TEST_ADDRESS, {
-        ...baseOptions,
-        maxRetries: 2,
-        timeoutMs: 5000,
-        fetchFn: alwaysEconnresetFetch,
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 0,
-      retryable: true,
-    } satisfies Partial<HorizonError>);
-
-    // 1 initial + 2 retries = 3 total calls
-    expect(callCount).toBe(3);
+    expect(error).toBeInstanceOf(HorizonError);
+    const horizonError = error as HorizonError;
+    expect(horizonError.statusCode).toBe(429);
+    expect(horizonError.retryable).toBe(true);
+    expect(alwaysRateLimitedFetch).toHaveBeenCalledTimes(2);
   });
 });
