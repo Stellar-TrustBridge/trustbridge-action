@@ -96,7 +96,15 @@ export declare function createProxyAgent(targetUrl: string, config?: ProxyConfig
  *
  * SSRF protections remain active — the proxy agent only handles transport.
  */
-export declare function createProxiedFetch(config?: ProxyConfig): ((url: string | import("node-fetch").Request, init?: import("node-fetch").RequestInit) => Promise<import("node-fetch").Response>) | undefined;
+export declare function createProxiedFetch(config?: ProxyConfig): ((url: string | import('node-fetch').Request, init?: import('node-fetch').RequestInit) => Promise<import('node-fetch').Response>) | undefined;
+/**
+ * Fetch for outbound non-GitHub HTTP typed as the global `fetch` (Issue #1081).
+ *
+ * Routes through {@link createProxiedFetch} when a proxy is configured and
+ * otherwise defers to the global `fetch`, looked up per call. Proxied responses
+ * come from `node-fetch`, so `response.body` is a Node stream, not a web stream.
+ */
+export declare function resolveOutboundFetch(): typeof globalThis.fetch;
 /**
  * Get Octokit options with proxy agent configured when needed.
  *

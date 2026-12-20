@@ -72,7 +72,7 @@ export interface PluginLoadConfig {
     /**
      * Array of allowed plugin paths (relative to workspaceRoot).
      * Empty array (default) means no external plugins are loaded.
-     * Example: `['plugins/kyc.ts', 'plugins/custom-reserve.ts']`
+     * Example: `['plugins/kyc.cjs', 'plugins/custom-reserve.mjs']`
      *
      * Paths are loaded in deterministic sorted order (see DISCOVERY ORDER).
      */
