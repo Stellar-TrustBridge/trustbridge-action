@@ -1,6 +1,23 @@
 import { ValidationResult } from './checks';
 import { CircuitOpenMetrics } from './resilience';
 import { CHECK_KINDS, type CheckKind } from './metrics';
+/**
+ * Compute the delta between two successive validation results.
+ * Delegates to `computeValidationDelta` in delta.ts so the Job Summary
+ * and the issue comment always use the same comparison logic.
+ *
+ * @deprecated Internal use: import directly from `delta.ts` for new code.
+ *   This re-export exists only to avoid breaking any existing callers.
+ */
+export { computeValidationDelta as computeDelta } from './delta';
+/**
+ * Render a Markdown delta section.
+ * Delegates to `formatDeltaMarkdown` in delta.ts.
+ *
+ * @deprecated Internal use: import directly from `delta.ts` for new code.
+ *   This re-export exists only to avoid breaking any existing callers.
+ */
+export { formatDeltaMarkdown as formatDeltaSection } from './delta';
 export interface CheckSummary {
     total: number;
     passed: number;
@@ -119,32 +136,6 @@ export declare function stripEmoji(markdown: string): string;
 export declare function formatDigestComment(report: DigestReport, options?: {
     emojiFree?: boolean;
 }): string;
-/**
- * A single human-readable change detected between two successive runs.
- * `kind` is a stable machine token so callers/tests can assert on it without
- * parsing the human `label`.
- */
-export interface DeltaChange {
-    kind: 'new_trustline' | 'funded' | 'clawback_cleared' | 'clawback_added' | 'check_passed' | 'check_failed';
-    label: string;
-}
-/**
- * Compute the delta between a previous and current `ValidationResult`.
- *
- * Surfaces progress signals (new trustline, funded, clawback cleared) plus
- * generic pass/fail transitions so the rendered comment can show what changed
- * instead of repeating an identical full check dump.
- *
- * Returns an empty array when nothing changed. Throws a stable error when
- * either input is missing or malformed so CI fails loudly rather than silently
- * dropping the delta.
- */
-export declare function computeDelta(previous: ValidationResult | null | undefined, current: ValidationResult | null | undefined): DeltaChange[];
-/**
- * Render a Markdown delta section for the comment. Returns an empty string
- * when there are no changes so callers can omit the section entirely.
- */
-export declare function formatDeltaSection(changes: DeltaChange[]): string;
 /**
  * GitHub rejects step summaries larger than 1 MiB (1,048,576 bytes). Large
  * batch results must be truncated before `core.summary.write()` so the Wave
