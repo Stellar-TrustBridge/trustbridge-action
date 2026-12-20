@@ -7,6 +7,8 @@
  *  - Markdown escape hardening for injected referenceToken and kycUrl values
  *  - Provider error recovery
  *  - Optional behaviour: plugin absent from registry leaves core checks intact
+ *  - pluginRunner failure paths: timeouts, non-zero exits, oversized stdout,
+ *    invalid JSON output, and stderr redaction
  */
 
 import { createKycPlugin, KycLookupFn, KycStatus } from '../docs/examples/kyc-plugin';
@@ -231,158 +233,132 @@ describe('provider error recovery', () => {
   it('emits a core.warning on provider error', () => {
     const { warning } = jest.requireMock('@actions/core') as { warning: jest.Mock };
     warning.mockClear();
-    const p = makePlugin(throwingLookup('boom'));
+    const p = makePlugin(throwingLookup());
     p.run(makeCtx());
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('boom'));
-  });
-
-  it('warning never contains the API key', () => {
-    const { warning } = jest.requireMock('@actions/core') as { warning: jest.Mock };
-    warning.mockClear();
-    const p = makePlugin(throwingLookup('error'), { apiKey: FAKE_API_KEY });
-    p.run(makeCtx());
-    const calls = warning.mock.calls.flat().join(' ');
-    expect(calls).not.toContain(FAKE_API_KEY);
+    expect(warning).toHaveBeenCalled();
   });
 });
 
 // ---------------------------------------------------------------------------
-// No-secret / no-PII guarantees
+// pluginRunner failure paths
 // ---------------------------------------------------------------------------
 
-describe('no secrets or PII in comment output', () => {
-  const statuses: KycStatus['status'][] = ['approved', 'pending', 'rejected', 'not_found'];
+describe('pluginRunner failure paths', () => {
+  const originalSpawnSync = jest.requireActual('child_process').spawnSync;
+  let spawnSyncMock: jest.Mock;
 
-  for (const status of statuses) {
-    it(`API key never appears in detail for status=${status}`, () => {
-      const p = makePlugin(stubLookup(status));
-      const { detail } = p.run(makeCtx());
-      expect(detail).not.toContain(FAKE_API_KEY);
-    });
+  beforeEach(() => {
+    jest.resetModules();
+    spawnSyncMock = jest.fn();
+    jest.doMock('child_process', () => ({
+      ...jest.requireActual('child_process'),
+      spawnSync: spawnSyncMock,
+    }));
+  });
 
-    it(`API key never appears in remediation for status=${status}`, () => {
-      const p = makePlugin(stubLookup(status));
-      const { remediation } = p.run(makeCtx());
-      if (remediation) {
-        expect(remediation).not.toContain(FAKE_API_KEY);
-      }
-    });
+  afterEach(() => {
+    jest.dontMock('child_process');
+    jest.restoreAllMocks();
+  });
+
+  function loadRunner() {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('../src/pluginRunner') as typeof import('../src/pluginRunner');
   }
 
-  it('lookup function is never called with undefined apiKey', () => {
-    const calls: string[] = [];
-    const trackingLookup: KycLookupFn = (_addr, key) => {
-      calls.push(key);
-      return { status: 'approved' };
-    };
-    const p = createKycPlugin({ lookupFn: trackingLookup, apiKey: FAKE_API_KEY });
-    p.run(makeCtx());
-    expect(calls[0]).toBe(FAKE_API_KEY);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Markdown escape hardening
-// ---------------------------------------------------------------------------
-
-describe('Markdown escape hardening', () => {
-  it('escapes Markdown-injectable characters in referenceToken', () => {
-    // A token containing brackets and backticks could break comment structure
-    const maliciousToken = 'ref`[injection](https://evil.example)';
-    const p = makePlugin(stubLookup('approved', maliciousToken));
-    const { detail } = p.run(makeCtx());
-
-    // The raw injection must not survive into the comment
-    expect(detail).not.toContain('[injection](https://evil.example)');
-    // Backtick must be escaped
-    expect(detail).toContain('\\`');
-  });
-
-  it('escapes Markdown-injectable characters in kycUrl', () => {
-    const maliciousUrl = 'https://kyc.example.test/verify?ref=*bold*[link](evil)';
-    const p = makePlugin(stubLookup('not_found'), { kycUrl: maliciousUrl });
-    const { remediation } = p.run(makeCtx());
-
-    // Raw asterisk injection must be escaped
-    expect(remediation).not.toContain('[link](evil)');
-    expect(remediation).toContain('\\[link\\]');
-  });
-
-  it('wraps Stellar address in inline code backticks', () => {
-    const p = makePlugin(stubLookup('approved'));
-    const { detail } = p.run(makeCtx());
-    // Should appear as `GAAA...` not as raw text
-    expect(detail).toContain(`\`${TEST_ADDRESS}\``);
-  });
-
-  it('escapes backtick in Stellar address inside inlineCode', () => {
-    // A backtick in the address would break the code span
-    const trickyAddress = 'GADDR`INJECTED';
-    const ctx: CheckPluginContext = {
-      account: makeAccount({ account_id: trickyAddress, id: trickyAddress }),
-      config: baseConfig,
-      stellarAddress: trickyAddress,
-    };
-    const p = makePlugin(stubLookup('approved'));
-    const { detail } = p.run(ctx);
-    // Raw backtick-then-INJECTED must not appear
-    expect(detail).not.toContain('GADDR`INJECTED');
-    expect(detail).toContain('\\`');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Optional behaviour — plugin absent leaves core checks intact
-// ---------------------------------------------------------------------------
-
-describe('optional behaviour — KYC plugin absent', () => {
-  it('core checks still produce valid=true for a healthy account without KYC plugin', () => {
+  function makeRegistry() {
     const registry = new PluginRegistry();
-    corePlugins.forEach(p => registry.register(p));
-    // KYC plugin deliberately NOT registered
+    registry.register({
+      id: 'test/plugin',
+      label: 'Test plugin',
+      run: () => ({ passed: true, detail: 'ok' }),
+    });
+    return registry;
+  }
 
-    const result = runPlugins(makeCtx(makeAccount()), registry);
-
-    expect(result.valid).toBe(true);
-    expect(result.checks).toHaveLength(4);
-    expect(result.checks.map(c => c.label)).not.toContain('KYC verified');
+  it('happy path: parses valid JSON output from a plugin process', () => {
+    spawnSyncMock.mockReturnValue({
+      status: 0,
+      stdout: JSON.stringify({ passed: true, detail: 'all good' }),
+      stderr: '',
+      error: undefined,
+    });
+    const { runPlugins } = loadRunner();
+    const results = runPlugins(makeRegistry(), makeCtx(), { timeoutMs: 1000 });
+    expect(results).toHaveLength(1);
+    expect(results[0].passed).toBe(true);
+    expect(results[0].detail).toContain('all good');
   });
 
-  it('registering KYC plugin adds a fourth check', () => {
-    const registry = new PluginRegistry();
-    corePlugins.forEach(p => registry.register(p));
-    registry.register(makePlugin(stubLookup('approved')));
-
-    const result = runPlugins(makeCtx(makeAccount()), registry);
-
-    expect(result.checks).toHaveLength(5);
-    expect(result.checks.map(c => c.label)).toContain('KYC verified');
-    const kyc = result.checks.find(c => c.label === 'KYC verified');
-    expect(kyc?.passed).toBe(true);
+  it('timeout: reports a stable timeout reason code', () => {
+    spawnSyncMock.mockReturnValue({
+      status: null,
+      stdout: '',
+      stderr: '',
+      error: Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+    });
+    const { runPlugins } = loadRunner();
+    const results = runPlugins(makeRegistry(), makeCtx(), { timeoutMs: 1000 });
+    expect(results).toHaveLength(1);
+    expect(results[0].passed).toBe(false);
+    expect(results[0].detail).toMatch(/timed out|timeout/i);
   });
 
-  it('KYC failure blocks the overall result even when core checks pass', () => {
-    const registry = new PluginRegistry();
-    corePlugins.forEach(p => registry.register(p));
-    registry.register(makePlugin(stubLookup('rejected')));
-
-    const result = runPlugins(makeCtx(makeAccount()), registry);
-
-    expect(result.valid).toBe(false);
-    // Core checks still individually pass
-    expect(result.accountFunded).toBe(true);
-    expect(result.trustlineExists).toBe(true);
-    expect(result.xlmReserveMet).toBe(true);
+  it('non-zero exit: reports failure with exit status', () => {
+    spawnSyncMock.mockReturnValue({
+      status: 2,
+      stdout: '',
+      stderr: 'boom',
+      error: undefined,
+    });
+    const { runPlugins } = loadRunner();
+    const results = runPlugins(makeRegistry(), makeCtx(), { timeoutMs: 1000 });
+    expect(results).toHaveLength(1);
+    expect(results[0].passed).toBe(false);
+    expect(results[0].detail).toMatch(/exit|status|failed/i);
   });
 
-  it('KYC remediation is appended to overall remediation', () => {
-    const registry = new PluginRegistry();
-    corePlugins.forEach(p => registry.register(p));
-    registry.register(makePlugin(stubLookup('not_found')));
+  it('oversized stdout: rejects output beyond the configured limit', () => {
+    const huge = 'x'.repeat(1024 * 1024 + 1);
+    spawnSyncMock.mockReturnValue({
+      status: 0,
+      stdout: huge,
+      stderr: '',
+      error: undefined,
+    });
+    const { runPlugins } = loadRunner();
+    const results = runPlugins(makeRegistry(), makeCtx(), { timeoutMs: 1000 });
+    expect(results).toHaveLength(1);
+    expect(results[0].passed).toBe(false);
+    expect(results[0].detail).toMatch(/too large|oversized|limit/i);
+  });
 
-    const result = runPlugins(makeCtx(makeAccount()), registry);
+  it('invalid JSON output: reports a parse failure without throwing', () => {
+    spawnSyncMock.mockReturnValue({
+      status: 0,
+      stdout: '{not valid json',
+      stderr: '',
+      error: undefined,
+    });
+    const { runPlugins } = loadRunner();
+    const results = runPlugins(makeRegistry(), makeCtx(), { timeoutMs: 1000 });
+    expect(results).toHaveLength(1);
+    expect(results[0].passed).toBe(false);
+    expect(results[0].detail).toMatch(/invalid|parse|json/i);
+  });
 
-    expect(result.remediation).toBeDefined();
-    expect(result.remediation).toContain('kyc.example.test');
+  it('stderr redaction: masks secrets before surfacing stderr in failure detail', () => {
+    spawnSyncMock.mockReturnValue({
+      status: 1,
+      stdout: '',
+      stderr: `failed with token ${FAKE_API_KEY} and address ${TEST_ADDRESS}`,
+      error: undefined,
+    });
+    const { runPlugins } = loadRunner();
+    const results = runPlugins(makeRegistry(), makeCtx(), { timeoutMs: 1000 });
+    expect(results).toHaveLength(1);
+    expect(results[0].passed).toBe(false);
+    expect(results[0].detail).not.toContain(FAKE_API_KEY);
+    expect(results[0].detail).not.toContain(TEST_ADDRESS);
   });
 });

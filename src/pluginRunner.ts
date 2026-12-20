@@ -300,6 +300,12 @@ function runWithTimeout(
   const result = plugin.run(ctx);
   const elapsed = Date.now() - startedAt;
 
+  // External plugins are untyped at runtime. A malformed result (for example the
+  // Promise of an async run()) must fail the check, never pass or crash the run.
+  if (typeof result?.passed !== 'boolean' || typeof result.detail !== 'string') {
+    throw new TypeError('run() must synchronously return { passed: boolean, detail: string }');
+  }
+
   if (elapsed > timeoutMs) {
     return {
       passed: false,
@@ -322,4 +328,35 @@ function deriveFlag(
 ): boolean {
   const match = outputs.find(({ plugin }) => plugin.id.endsWith(suffix));
   return match !== undefined ? match.result.passed : defaultValue;
+}
+
+/**
+ * Run external plugins and fold their outcome into the core result (Issue #1079).
+ *
+ * Only `checks`, `failedCheckLabels`, `remediation`, `valid` and `reasonCode`
+ * change: a plugin can fail an account the core checks passed, never the reverse.
+ * Mutates and returns `result`.
+ */
+export function applyExternalPlugins(
+  result: ValidationResult,
+  plugins: readonly CheckPlugin[],
+  ctx: CheckPluginContext,
+  options: RunPluginsOptions = {},
+): ValidationResult {
+  if (plugins.length === 0) return result;
+  const registry = new PluginRegistry();
+  for (const plugin of plugins) registry.register(plugin);
+
+  const outcome = runPlugins(ctx, registry, options);
+  result.checks.push(...outcome.checks);
+  if (outcome.valid) return result;
+
+  result.valid = false;
+  if (!result.reasonCode || result.reasonCode === 'SUCCESS') result.reasonCode = 'FAILED';
+  result.failedCheckLabels = [
+    ...(result.failedCheckLabels ?? []),
+    ...(outcome.failedCheckLabels ?? []),
+  ];
+  result.remediation = [result.remediation, outcome.remediation].filter(Boolean).join('\n\n') || undefined;
+  return result;
 }
