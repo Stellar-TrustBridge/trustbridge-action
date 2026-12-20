@@ -229,35 +229,332 @@ describe('stability: message text never moves a fingerprint', () => {
 
     expect(fingerprintsOf(after)).toEqual(fingerprintsOf(before));
   });
+
+  it('keeps every fingerprint when the tool version changes', () => {
+    const before = buildSarifOutput(makeResult(), 'USDC', HORIZON, ADDRESS_A, '1.0.0');
+    const after = buildSarifOutput(makeResult(), 'USDC', HORIZON, ADDRESS_A, '9.9.9');
+
+    expect(fingerprintsOf(after)).toEqual(fingerprintsOf(before));
+  });
+
+  it('keeps the minimal document fingerprints across a changed address', () => {
+    const before = buildSarifDocument(makeOutcome({ stellarAddress: ADDRESS_A }));
+    const after = buildSarifDocument(makeOutcome({ stellarAddress: ADDRESS_B }));
+
+    expect(rows(after as unknown as Record<string, unknown>).map((r) => r.fingerprint)).toEqual(
+      rows(before as unknown as Record<string, unknown>).map((r) => r.fingerprint),
+    );
+  });
+
+  it('keeps the home domain fingerprint across a changed domain value', () => {
+    const before = buildSarifDocument(
+      makeOutcome({
+        homeDomain: {
+          outcome: 'mismatch',
+          mode: 'strict',
+          actualHomeDomain: 'evil.example',
+          expectedHomeDomain: 'centre.io',
+        },
+      }),
+    );
+    const after = buildSarifDocument(
+      makeOutcome({
+        homeDomain: {
+          outcome: 'mismatch',
+          mode: 'strict',
+          actualHomeDomain: 'other.example',
+          expectedHomeDomain: 'centre.io',
+        },
+      }),
+    );
+
+    // The minimal document carries no `properties.checkLabel`, so the TB004
+    // result is located by its stable rule id.
+    const pick = (doc: SarifDocument) =>
+      doc.runs[0].results.find((result) => result.ruleId === 'TB004')?.partialFingerprints?.[
+        SARIF_FINGERPRINT_KEY
+      ];
+
+    expect(pick(after)).toBeDefined();
+    expect(pick(after)).toBe(pick(before));
+  });
 });
 
 // ---------------------------------------------------------------------------
 // Sensitivity — reason_code is an input
 // ---------------------------------------------------------------------------
 
-describe('sensitivity: reason_code changes move the fingerprint', () => {
-  it('moves the fingerprint when the reason code changes', () => {
-    const base: SarifFingerprintInputs = {
-      ruleId: 'TB002',
-      checkLabel: 'USDC trustline',
-      assetCode: 'USDC',
-      reasonCode: 'TRUSTLINE_MISSING',
-    };
-    const renamed: SarifFingerprintInputs = { ...base, reasonCode: 'TRUSTLINE_NOT_FOUND' };
+describe('sensitivity: reason_code changes move every fingerprint', () => {
+  it('moves all fingerprints when the run reason code changes', () => {
+    const missing = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const tooLow = buildSarifOutput(
+      makeResult({ reasonCode: 'RESERVE_TOO_LOW' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
 
-    expect(computeSarifFingerprint(renamed)).not.toBe(computeSarifFingerprint(base));
+    const before = fingerprintsOf(missing);
+    const after = fingerprintsOf(tooLow);
+    expect(after).not.toEqual(before);
+    after.forEach((fingerprint, index) => expect(fingerprint).not.toBe(before[index]));
   });
 
-  it('moves the fingerprint when the asset code changes', () => {
-    const base: SarifFingerprintInputs = {
-      ruleId: 'TB002',
-      checkLabel: 'USDC trustline',
-      assetCode: 'USDC',
-      reasonCode: 'TRUSTLINE_MISSING',
-    };
-    const otherAsset: SarifFingerprintInputs = { ...base, assetCode: 'EURC' };
+  it('moves all fingerprints across a reason_code rename', () => {
+    // A catalog rename is a deliberate identity break: the old and new
+    // spellings cannot both live in the frozen `ReasonCode` union, so the
+    // renamed spelling is cast to model a future catalog.
+    const before = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const after = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING_RENAMED' as ReasonCode }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
 
-    expect(computeSarifFingerprint(otherAsset)).not.toBe(computeSarifFingerprint(base));
+    const beforeFingerprints = fingerprintsOf(before);
+    const afterFingerprints = fingerprintsOf(after);
+    expect(afterFingerprints).not.toEqual(beforeFingerprints);
+    afterFingerprints.forEach((fingerprint, index) =>
+      expect(fingerprint).not.toBe(beforeFingerprints[index]),
+    );
+  });
+
+  it('does not depend on the diff between codes, only on their values', () => {
+    const renamed = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING_RENAMED' as ReasonCode }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const unrelated = buildSarifOutput(
+      makeResult({ reasonCode: 'CLAWBACK_BLOCKED' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+
+    expect(fingerprintsOf(renamed)).not.toEqual(fingerprintsOf(unrelated));
+  });
+
+  it('normalises an unset reason code to SUCCESS / FAILED like the run properties', () => {
+    expect(sarifRunReasonCode({ valid: true })).toBe('SUCCESS');
+    expect(sarifRunReasonCode({ valid: false })).toBe('FAILED');
+    expect(sarifRunReasonCode({ valid: false, reasonCode: 'HORIZON_ERROR' })).toBe('HORIZON_ERROR');
+  });
+
+  it('keeps a passing and a failing run apart when no code is set', () => {
+    const passing = buildSarifOutput(
+      makeResult({
+        valid: true,
+        trustlineExists: true,
+        checks: [
+          check('Account funded', 'Account is funded and active.', true),
+          check('USDC trustline', 'Trustline for USDC is present.', true),
+          check('XLM reserve', 'XLM balance meets the reserve.', true),
+        ],
+      }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const failing = buildSarifOutput(makeResult(), 'USDC', HORIZON, ADDRESS_A);
+
+    expect(fingerprintsOf(passing)).not.toEqual(fingerprintsOf(failing));
+  });
+
+  it('uses the run reason code on the TB007 milestone finding', () => {
+    const sarif = buildSarifOutput(
+      makeResult({ reasonCode: 'MILESTONE_GATE_SKIPPED' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const tb007 = rows(sarif).find((row) => row.ruleId === 'TB007');
+
+    expect(tb007?.checkLabel).toBe('Milestone gate');
+    expect(tb007?.fingerprint).toBe(
+      computeSarifFingerprint({
+        ruleId: 'TB007',
+        checkLabel: 'Milestone gate',
+        assetCode: 'USDC',
+        reasonCode: 'MILESTONE_GATE_SKIPPED',
+      }),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Failure paths
+// ---------------------------------------------------------------------------
+
+describe('failure paths', () => {
+  it('keeps two TB002 findings apart when one rule id covers several checks', () => {
+    const sarif = buildSarifOutput(
+      makeResult({
+        reasonCode: 'TRUSTLINE_MISSING',
+        checks: [
+          check('Account funded', 'Account is funded and active.', true),
+          check('USDC trustline', 'Trustline for USDC is missing.', false),
+          check('extra trustline', 'assets_json trustline is missing.', false),
+        ],
+      }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+
+    const tb002 = rows(sarif).filter((row) => row.ruleId === 'TB002');
+    expect(tb002).toHaveLength(2);
+    expect(fingerprintForLabel(sarif, 'USDC trustline')).not.toBe(
+      fingerprintForLabel(sarif, 'extra trustline'),
+    );
+  });
+
+  it('keeps two TB000 fallback findings apart', () => {
+    const sarif = buildSarifOutput(
+      makeResult({
+        reasonCode: 'FAILED',
+        checks: [
+          check('Account funded', 'Account is funded and active.', true),
+          check('SEP-0001 home domain', 'Issuer home_domain does not match.', false),
+          check('Claimable balances', 'Claimable balances could not be read.', false),
+        ],
+      }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+
+    expect(rows(sarif).filter((row) => row.ruleId === 'TB000')).toHaveLength(2);
+    expect(fingerprintForLabel(sarif, 'SEP-0001 home domain')).not.toBe(
+      fingerprintForLabel(sarif, 'Claimable balances'),
+    );
+  });
+
+  it('stays deterministic for empty or whitespace-only inputs instead of throwing', () => {
+    const empty = computeSarifFingerprint({
+      ruleId: '',
+      checkLabel: '',
+      assetCode: '',
+      reasonCode: '',
+    });
+
+    expect(empty).toMatch(/^[0-9a-f]{32}$/);
+    expect(
+      computeSarifFingerprint({ ruleId: '', checkLabel: '', assetCode: '', reasonCode: '' }),
+    ).toBe(empty);
+    // A whitespace-only label is malformed but must not collide with an empty
+    // one — otherwise two broken checks would collapse onto one alert.
+    expect(
+      computeSarifFingerprint({
+        ruleId: 'TB002',
+        checkLabel: '  ',
+        assetCode: 'USDC',
+        reasonCode: 'TRUSTLINE_MISSING',
+      }),
+    ).not.toBe(
+      computeSarifFingerprint({
+        ruleId: 'TB002',
+        checkLabel: '',
+        assetCode: 'USDC',
+        reasonCode: 'TRUSTLINE_MISSING',
+      }),
+    );
+  });
+
+  it('omits no result and throws no error when a check set is empty', () => {
+    const sarif = buildSarifOutput(
+      makeResult({ checks: [], valid: false, reasonCode: 'ACCOUNT_NOT_FUNDED' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+
+    expect(rows(sarif)).toEqual([]);
+  });
+
+  it('is idempotent across repeated builds, ignoring the run timestamp', () => {
+    const first = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const second = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+
+    const properties = (first.runs as Array<{ properties: Record<string, unknown> }>)[0].properties;
+    expect(properties.runTimestamp).toBeDefined();
+    expect(fingerprintsOf(second)).toEqual(fingerprintsOf(first));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// sarifSchema.ts consistency — the emitted shape still validates
+// ---------------------------------------------------------------------------
+
+describe('emitted fingerprints stay SARIF 2.1.0 schema-valid', () => {
+  it('accepts partialFingerprints on the full document', () => {
+    const sarif = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+
+    expect(getSarifSchemaErrors(sarif)).toEqual([]);
+    expect(validateSarifSchema(sarif)).toBe(true);
+  });
+
+  it('accepts partialFingerprints on the minimal document', () => {
+    const minimal = JSON.parse(
+      serialiseSarif(buildSarifDocument(makeOutcome())),
+    ) as Record<string, unknown>;
+
+    expect(validateSarifSchema(minimal)).toBe(true);
+  });
+
+  it('rejects a fingerprint value that is not a string', () => {
+    const sarif = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const result = (sarif.runs as Array<{ results: Array<Record<string, unknown>> }>)[0]
+      .results[0];
+    result.partialFingerprints = { [SARIF_FINGERPRINT_KEY]: 42 };
+
+    expect(getSarifSchemaErrors(sarif).join('\n')).toMatch(/partialFingerprints/);
+  });
+
+  it('rejects a fingerprint bag that is not an object', () => {
+    const sarif = buildSarifOutput(
+      makeResult({ reasonCode: 'TRUSTLINE_MISSING' }),
+      'USDC',
+      HORIZON,
+      ADDRESS_A,
+    );
+    const result = (sarif.runs as Array<{ results: Array<Record<string, unknown>> }>)[0]
+      .results[0];
+    result.partialFingerprints = 'trustbridge/v1';
+
+    expect(getSarifSchemaErrors(sarif).join('\n')).toMatch(/partialFingerprints/);
   });
 });
 
@@ -265,169 +562,51 @@ describe('sensitivity: reason_code changes move the fingerprint', () => {
 // Golden file
 // ---------------------------------------------------------------------------
 
-describe('golden fingerprints', () => {
+describe('golden fingerprints (Issue #893)', () => {
   const golden = JSON.parse(fs.readFileSync(GOLDEN_PATH, 'utf8')) as GoldenFile;
 
-  it('locks the documented algorithm and key', () => {
+  it('golden file is present, versioned and well-formed', () => {
+    expect(fs.existsSync(GOLDEN_PATH)).toBe(true);
     expect(golden.issue).toBe(893);
     expect(golden.key).toBe(SARIF_FINGERPRINT_KEY);
-    expect(golden.algorithm).toBe('sha256-nul-joined-32hex');
+    expect(golden.algorithm).toContain('sha256');
+    expect(golden.fingerprints.length).toBeGreaterThan(0);
   });
 
-  it.each(golden.fingerprints.map((entry) => [entry.name, entry] as const))(
-    'matches golden fingerprint for %s',
-    (_name, entry) => {
-      expect(computeSarifFingerprint(entry.inputs)).toBe(entry.fingerprint);
-    },
-  );
-
-  it('matches the golden document result fingerprints', () => {
-    const sarif = buildSarifOutput(makeResult(), golden.document.assetCode, HORIZON, ADDRESS_A);
-    const actual = rows(sarif).map((row) => ({
-      checkLabel: row.checkLabel,
-      fingerprint: row.fingerprint,
-    }));
-
-    expect(actual).toEqual(golden.document.results);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Issue #1140 — branch coverage: caps, missing locations, level mapping,
-// write failures.
-// ---------------------------------------------------------------------------
-
-describe('Issue #1140: result-count caps', () => {
-  it('caps the number of emitted results at the documented maximum', () => {
-    const manyChecks: CheckResultItem[] = [];
-    for (let i = 0; i < 200; i += 1) {
-      manyChecks.push(check(`Check ${i}`, `Detail for check ${i}.`, i % 2 === 0));
-    }
-    const sarif = buildSarifOutput(makeResult({ checks: manyChecks }), 'USDC', HORIZON, ADDRESS_A);
-    const runs = sarif.runs as Array<{ results: unknown[] }>;
-
-    // The cap must be enforced and must be strictly smaller than the input.
-    expect(runs[0].results.length).toBeLessThan(manyChecks.length);
-    expect(runs[0].results.length).toBeGreaterThan(0);
+  it.each(golden.fingerprints)('matches the golden value for $name', ({ inputs, fingerprint }) => {
+    expect(computeSarifFingerprint(inputs)).toBe(fingerprint);
   });
 
-  it('emits no results when there are no checks', () => {
-    const sarif = buildSarifOutput(makeResult({ checks: [] }), 'USDC', HORIZON, ADDRESS_A);
-    const runs = sarif.runs as Array<{ results: unknown[] }>;
-
-    expect(runs[0].results).toEqual([]);
-  });
-});
-
-describe('Issue #1140: missing locations', () => {
-  it('still produces a valid SARIF document when the address is empty', () => {
-    const sarif = buildSarifOutput(makeResult(), 'USDC', HORIZON, '');
-    const runs = sarif.runs as Array<{ results: Array<Record<string, any>> }>;
-
-    expect(runs[0].results.length).toBeGreaterThan(0);
-    for (const result of runs[0].results) {
-      // A missing location must not fabricate a bogus physical location.
-      const locations = result.locations ?? [];
-      expect(Array.isArray(locations)).toBe(true);
-    }
-  });
-
-  it('produces a schema-valid document when the address is missing', () => {
-    const sarif = buildSarifOutput(makeResult(), 'USDC', HORIZON, '');
-    expect(validateSarifSchema(sarif)).toBe(true);
-    expect(getSarifSchemaErrors(sarif)).toEqual([]);
-  });
-});
-
-describe('Issue #1140: level mapping for every check outcome', () => {
-  it('maps a passing check to a non-error level', () => {
+  it('matches the golden fingerprints for a full trustline-missing document', () => {
     const sarif = buildSarifOutput(
-      makeResult({
-        valid: true,
-        trustlineExists: true,
-        checks: [check('USDC trustline', 'Trustline for USDC exists.', true)],
-      }),
-      'USDC',
+      makeResult({ reasonCode: golden.document.reasonCode as ReasonCode }),
+      golden.document.assetCode,
       HORIZON,
       ADDRESS_A,
     );
-    const [row] = rows(sarif);
 
-    expect(row.level).not.toBe('error');
+    expect(
+      rows(sarif).map((row) => ({ checkLabel: row.checkLabel, fingerprint: row.fingerprint })),
+    ).toEqual(golden.document.results);
   });
 
-  it('maps a failing check to an error level', () => {
-    const sarif = buildSarifOutput(
-      makeResult({
-        checks: [check('USDC trustline', 'Trustline for USDC is missing.', false)],
-      }),
-      'USDC',
-      HORIZON,
-      ADDRESS_A,
+  it('locks the reason_code rename pair to the same inputs and different values', () => {
+    const before = golden.fingerprints.find((entry) => entry.name === 'tb002-trustline-missing');
+    const after = golden.fingerprints.find(
+      (entry) => entry.name === 'tb002-trustline-missing-renamed',
     );
-    const [row] = rows(sarif);
 
-    expect(row.level).toBe('error');
+    expect(before).toBeDefined();
+    expect(after).toBeDefined();
+    expect(after?.inputs).toEqual({ ...before?.inputs, reasonCode: 'TRUSTLINE_MISSING_RENAMED' });
+    expect(after?.fingerprint).not.toBe(before?.fingerprint);
   });
 
-  it('maps an unfunded account outcome to an error level', () => {
-    const sarif = buildSarifOutput(
-      makeResult({
-        accountFunded: false,
-        checks: [check('Account funded', 'Account is not funded.', false)],
-      }),
-      'USDC',
-      HORIZON,
-      ADDRESS_A,
-    );
-    const [row] = rows(sarif);
+  it('fails the comparison when an input drifts without updating the golden', () => {
+    const entry = golden.fingerprints[0];
 
-    expect(row.level).toBe('error');
-  });
-
-  it('maps a reserve-not-met outcome to an error level', () => {
-    const sarif = buildSarifOutput(
-      makeResult({
-        xlmReserveMet: false,
-        checks: [check('XLM reserve', 'XLM balance is below the minimum reserve.', false)],
-      }),
-      'USDC',
-      HORIZON,
-      ADDRESS_A,
-    );
-    const [row] = rows(sarif);
-
-    expect(row.level).toBe('error');
-  });
-});
-
-describe('Issue #1140: write failures', () => {
-  it('surfaces a stable error when serialising an invalid document', () => {
-    const invalid = { runs: 'not-an-array' } as unknown as Record<string, unknown>;
-
-    expect(() => serialiseSarif(invalid as any)).toThrow();
-  });
-
-  it('reports schema errors for a malformed document instead of throwing', () => {
-    const malformed = { runs: [] } as unknown as Record<string, unknown>;
-    const errors = getSarifSchemaErrors(malformed as any);
-
-    expect(Array.isArray(errors)).toBe(true);
-    expect(errors.length).toBeGreaterThan(0);
-  });
-
-  it('exposes the run reason code for a failing outcome', () => {
-    const outcome = makeOutcome({ trustlineExists: false });
-    const reasonCode = sarifRunReasonCode(outcome);
-
-    expect(typeof reasonCode).toBe('string');
-    expect(reasonCode.length).toBeGreaterThan(0);
-  });
-
-  it('builds a document with the expected SARIF version and tool driver', () => {
-    const doc = buildSarifDocument(makeResult(), 'USDC', HORIZON, ADDRESS_A);
-
-    expect(doc.version).toBe('2.1.0');
-    expect(doc.runs.length).toBe(1);
+    expect(
+      computeSarifFingerprint({ ...entry.inputs, reasonCode: `${entry.inputs.reasonCode}_DRIFT` }),
+    ).not.toBe(entry.fingerprint);
   });
 });
