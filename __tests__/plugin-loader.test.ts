@@ -99,6 +99,25 @@ describe('pluginLoader', () => {
     });
   });
 
+  it('rejects a sibling directory that shares the workspace name as a prefix (#1079)', async () => {
+    const parent = makeWorkspace();
+    fs.mkdirSync(path.join(parent, 'ws'));
+    writePlugin(parent, 'ws-evil/kyc.cjs', pluginSource('consumer/kyc-check'));
+
+    await expect(loadPlugin(path.join(parent, 'ws'), '../ws-evil/kyc.cjs')).rejects.toMatchObject({
+      reason: 'path_traversal',
+    });
+  });
+
+  it('loads a .js CommonJS plugin (#1079)', async () => {
+    const workspaceRoot = makeWorkspace();
+    writePlugin(workspaceRoot, 'plugins/kyc.js', pluginSource('consumer/kyc-check'));
+
+    await expect(loadPlugin(workspaceRoot, 'plugins/kyc.js')).resolves.toMatchObject({
+      id: 'consumer/kyc-check',
+    });
+  });
+
   it('skips non-allowlisted plugins', async () => {
     const workspaceRoot = makeWorkspace();
     writePlugin(workspaceRoot, 'plugins/kyc.cjs', pluginSource('consumer/kyc-check'));

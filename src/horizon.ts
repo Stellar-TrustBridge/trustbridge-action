@@ -1,8 +1,9 @@
+import * as https from 'https';
 import * as tls from 'tls';
 import * as crypto from 'crypto';
 import { defaultCache, SimpleCache } from './cache';
 import { logger, redactHorizonUrl, redactStellarAddress, redactString, LogContext } from './logger';
-import { redactProxyCredentials } from './proxy';
+import { createProxiedFetch, createProxyAgent, redactProxyCredentials, resolveOutboundFetch } from './proxy';
 import { inferStellarNetwork } from './links';
 import { globalMetrics, globalHorizonHistogram } from './metrics';
 import { RateBudgetTracker, CircuitBreaker, CircuitOpenError, addJitter } from './resilience';
@@ -215,6 +216,52 @@ function tlsErrorCode(error: unknown): string | undefined {
 }
 
 /**
+ * Compare a DER certificate with the configured SHA-256 pin. Returns the error
+ * to raise on mismatch, or `undefined` when they match.
+ */
+function comparePinnedCertificate(
+  rawCertificate: Buffer,
+  expectedFingerprint: string,
+): HorizonPinMismatchError | undefined {
+  const normalizedExpected = expectedFingerprint.toUpperCase().replace(/\s/g, '');
+  const normalizedActual = crypto
+    .createHash('sha256')
+    .update(rawCertificate)
+    .digest('hex')
+    .toUpperCase()
+    .match(/.{2}/g)!
+    .join(':');
+
+  // Compare separator-insensitively: operators paste fingerprints with
+  // colons, spaces or nothing between octets.
+  if (normalizedActual.replace(/:/g, '') === normalizedExpected.replace(/:/g, '')) {
+    return undefined;
+  }
+  return new HorizonPinMismatchError(
+    `TLS certificate fingerprint mismatch for Horizon endpoint. ` +
+    `Expected: ${normalizedExpected}, Got: ${normalizedActual}. ` +
+    `The Horizon host certificate may have changed — update horizon_pin_fingerprint or investigate MITM.`,
+    normalizedExpected,
+    normalizedActual,
+  );
+}
+
+/**
+ * Validate `horizon_pin_fingerprint`. Returns the trimmed value ('' disables
+ * pinning) and throws when it is not a SHA-256 fingerprint, so a typo fails
+ * before any request instead of being reported as a MITM.
+ */
+export function parsePinFingerprint(raw: string | undefined): string {
+  const value = (raw ?? '').trim();
+  if (value && !/^[0-9a-f]{64}$/i.test(value.replace(/[\s:]/g, ''))) {
+    throw new Error(
+      'Invalid horizon_pin_fingerprint: expected a SHA-256 fingerprint of 64 hex digits, optionally separated by colons.',
+    );
+  }
+  return value;
+}
+
+/**
  * Verify the TLS certificate fingerprint of a Horizon endpoint against an
  * expected SHA-256 fingerprint (Issue #303).
  *
@@ -242,7 +289,6 @@ export async function checkCertificatePin(
 
   const host = parsed.hostname;
   const port = parseInt(parsed.port || '443', 10);
-  const normalizedExpected = expectedFingerprint.toUpperCase().replace(/\s/g, '');
 
   return new Promise<void>((resolve, reject) => {
     // NOTE: chain validation is intentionally disabled here. The configured
@@ -263,29 +309,9 @@ export async function checkCertificatePin(
           return;
         }
 
-        // Compute SHA-256 fingerprint over the raw DER-encoded certificate
-        const fingerprint = crypto
-          .createHash('sha256')
-          .update(cert.raw)
-          .digest('hex')
-          .toUpperCase()
-          .match(/.{2}/g)!
-          .join(':');
-
-        const normalizedActual = fingerprint.toUpperCase().replace(/\s/g, '');
-
-        // Compare separator-insensitively: operators paste fingerprints with
-        // colons, spaces or nothing between octets.
-        const comparableActual = normalizedActual.replace(/:/g, '');
-        const comparableExpected = normalizedExpected.replace(/:/g, '');
-        if (comparableActual !== comparableExpected) {
-          reject(new HorizonPinMismatchError(
-            `TLS certificate fingerprint mismatch for Horizon endpoint. ` +
-            `Expected: ${normalizedExpected}, Got: ${normalizedActual}. ` +
-            `The Horizon host certificate may have changed — update horizon_pin_fingerprint or investigate MITM.`,
-            normalizedExpected,
-            normalizedActual,
-          ));
+        const mismatch = comparePinnedCertificate(cert.raw, expectedFingerprint);
+        if (mismatch) {
+          reject(mismatch);
           return;
         }
 
@@ -316,6 +342,68 @@ export type FetchLike = (
   url: string | import('node-fetch').Request,
   init?: import('node-fetch').RequestInit,
 ) => Promise<import('node-fetch').Response>;
+
+/**
+ * Build a fetch that enforces the certificate pin on the TLS socket that
+ * carries the request (Issue #1080).
+ *
+ * The check runs inside the handshake of the real connection, before any HTTP
+ * bytes are sent, rather than on a separate `checkCertificatePin` probe: a probe
+ * could see a different certificate than the request, and would bypass
+ * HTTPS_PROXY. Standard WebPKI validation still applies on top of the pin.
+ * Plain-HTTP endpoints and redirects are refused because they cannot be pinned.
+ */
+function createPinnedFetch(pinFingerprint: string): FetchLike {
+  const expected = parsePinFingerprint(pinFingerprint);
+
+  return async (url, init) => {
+    const targetUrl = typeof url === 'string' ? url : url.url;
+    if (new URL(targetUrl).protocol !== 'https:') {
+      throw new HorizonPinMismatchError(
+        'horizon_pin_fingerprint is set but the Horizon endpoint is not HTTPS, so its certificate cannot be verified. Use an https:// URL or clear the pin.',
+        expected,
+        '',
+      );
+    }
+
+    let pinError: HorizonPinMismatchError | undefined;
+    const checkServerIdentity = (host: string, cert: tls.PeerCertificate): Error | undefined => {
+      pinError = comparePinnedCertificate(cert.raw, expected);
+      return pinError ?? tls.checkServerIdentity(host, cert);
+    };
+
+    // One agent per request: no pooled socket or resumed TLS session can skip
+    // the identity check. rejectUnauthorized is explicit because Node skips the
+    // identity check for an untrusted chain, so NODE_TLS_REJECT_UNAUTHORIZED=0
+    // would otherwise disable the pin. Private CAs: use NODE_EXTRA_CA_CERTS.
+    const proxyAgent = createProxyAgent(targetUrl);
+    let agent: https.Agent;
+    if (proxyAgent) {
+      // Set on the agent's request options, not its constructor options, which
+      // would apply the pin to an https:// proxy instead of to Horizon.
+      Object.assign(proxyAgent.options, { checkServerIdentity, rejectUnauthorized: true });
+      agent = proxyAgent as unknown as https.Agent;
+    } else {
+      agent = new https.Agent({ checkServerIdentity, rejectUnauthorized: true, maxCachedSessions: 0 });
+    }
+
+    const { default: fetch } = await import('node-fetch');
+    try {
+      return await fetch(url, { ...init, agent, redirect: 'error' });
+    } catch (error) {
+      throw pinError ?? error;
+    }
+  };
+}
+
+/**
+ * Transport for Horizon requests: pinned when a pin is configured, through the
+ * proxy when one is configured, plain `node-fetch` otherwise.
+ */
+export async function resolveHorizonFetch(pinFingerprint?: string): Promise<FetchLike> {
+  if (pinFingerprint?.trim()) return createPinnedFetch(pinFingerprint);
+  return createProxiedFetch() ?? (await import('node-fetch')).default;
+}
 
 export interface FetchAccountOptions {
   timeoutMs?: number;
@@ -369,7 +457,10 @@ export interface FetchAccountOptions {
   allowCrossNetworkFailover?: boolean;
   /** Optional secondary Horizon URL used for same-network failover. */
   secondaryHorizonUrl?: string;
-  /** Optional SHA-256 TLS certificate fingerprint pin (Issue #303). */
+  /**
+   * Optional SHA-256 TLS certificate fingerprint pin (Issue #303), enforced on
+   * the primary and fallback endpoints. Ignored when `fetchFn` is injected.
+   */
   pinFingerprint?: string;
 }
 
@@ -1063,7 +1154,7 @@ export async function fetchAccount(
   options: FetchAccountOptions = {},
 ): Promise<HorizonAccount> {
   const fetch: FetchLike =
-    options.fetchFn ?? (await import('node-fetch')).default;
+    options.fetchFn ?? (await resolveHorizonFetch(options.pinFingerprint));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
@@ -1201,6 +1292,10 @@ export async function fetchAccount(
         if (cachingEnabled && negativeCacheTtlMs > 0) {
           cache.setNegative(cacheKey, error.message, negativeCacheTtlMs);
         }
+        throw error;
+      }
+      // Issue #1080: a pin mismatch may be a MITM. Never mask it by failing over.
+      if (error instanceof HorizonPinMismatchError) {
         throw error;
       }
     } else {
@@ -1342,6 +1437,8 @@ export async function fetchHomeDomainIssuerAccount(
   try {
     return await fetchAccount(horizonUrl, issuer, options);
   } catch (error) {
+    // Issue #1080: a pin mismatch must fail the run, not read as "no issuer data".
+    if (error instanceof HorizonPinMismatchError) throw error;
     logger.debug('Home domain issuer account unavailable', {
       component: 'horizon',
       assetIssuer: issuer,
@@ -1588,7 +1685,7 @@ export async function fetchClaimableBalanceCount(
     return 0;
   }
   const url = `${normalized}/claimable_balances?claimant=${encodeURIComponent(stellarAddress)}&limit=5`;
-  const fetcher = fetchFn ?? (await import('node-fetch')).default;
+  const fetcher = fetchFn ?? (await resolveHorizonFetch());
 
   try {
     const controller = new AbortController();
@@ -1948,7 +2045,7 @@ export async function fetchNetworkPassphrase(
   horizonUrl: string,
   options: FetchAccountOptions = {},
 ): Promise<string> {
-  const fetchImpl = options.fetchFn ?? (await import('node-fetch')).default;
+  const fetchImpl = options.fetchFn ?? (await resolveHorizonFetch(options.pinFingerprint));
   const timeoutMs = options.timeoutMs || 15000;
   const maxRetries = options.maxRetries ?? 3;
 
@@ -2128,8 +2225,7 @@ export async function callFriendbot(
   // Add address parameter
   const urlWithParam = `${parsedFriendbot.origin}${parsedFriendbot.pathname}?addr=${encodeURIComponent(stellarAddress)}`;
 
-  const fetch = fetchFn ?? ((globalThis as unknown as { fetch?: typeof globalThis.fetch }).fetch
-    ?? (await import('node-fetch')).default as unknown as typeof globalThis.fetch);
+  const fetch = fetchFn ?? resolveOutboundFetch();
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
