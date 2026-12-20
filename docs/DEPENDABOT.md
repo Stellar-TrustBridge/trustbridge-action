@@ -107,6 +107,37 @@ but the non-breaking `npm audit fix` path is preferred when it is sufficient:
 6. **Update the license report**: if the dependency tree changed, regenerate
    `docs/LICENSE_REPORT.md` so it stays aligned with `package-lock.json`.
 
+### Major-version advisories (e.g. `uuid <11.1.1`, `semver 6.0.0 - 6.3.1`)
+
+Some moderate advisories can only be cleared by a **major** upgrade of a direct
+dependency. `uuid` is the canonical example: the fixed release (`>=11.1.1`) is
+ESM-only and drops deep imports, so the upgrade is not a drop-in lockfile
+change.
+
+Maintainers must remediate major-version advisories as follows:
+
+1. **Inventory every import site**: run `grep -rn "from 'uuid'\|require('uuid')" src/`
+   (and the equivalent for `semver`) to list every call site before bumping.
+2. **Check for API changes**: confirm the new major does not remove deep
+   imports, change the default export shape, or require ESM-only loading that
+   the Action runtime cannot satisfy. Update call sites in the same PR if it
+   does.
+3. **Bump the direct dependency**: update `package.json` to a version outside
+   the advisory range (e.g. `uuid >=11.1.1`, `semver >=7.5.4`) and regenerate
+   `package-lock.json`.
+4. **Verify the audit is clean**: `npm audit --omit=dev` must report zero
+   vulnerabilities for the affected packages.
+5. **Rebuild `dist/`**: run `npm run build` and commit `dist/index.js` so the
+   shipped bundle contains the upgraded dependency.
+6. **Run the full test suite**: `npm test` must pass, including tests for the
+   happy path and at least two failure paths of the upgraded dependency.
+7. **Update the license report**: regenerate `docs/LICENSE_REPORT.md` so it
+   stays aligned with `package-lock.json`.
+
+Do not merge a major-version bump without the import-site inventory, the
+`dist/` rebuild, and a passing test run — an ESM-only or deep-import-breaking
+upgrade that is not reflected in `dist/` will fail at Action runtime.
+
 ## GitHub Actions SHA Pinning
 
 All third-party GitHub Actions used in `.github/workflows/` and

@@ -46,7 +46,9 @@
   },
   "overrides": {
     "@fastify/busboy": "^3.2.2",
-    "fast-xml-parser": "^5.12.1"
+    "fast-xml-parser": "^5.12.1",
+    "semver": "^7.7.2",
+    "uuid": "^11.1.1"
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
