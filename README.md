@@ -804,3 +804,6 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-1133 -->
 - #1133: Declare the sep0007_* and sep0010_* inputs in action.yml
+
+<!-- handsoff-issue-1142 -->
+- #1142: Raise branch coverage of logger.ts from 77.72% to at least 85%
