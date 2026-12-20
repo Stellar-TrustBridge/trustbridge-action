@@ -98,3 +98,87 @@ describe('pluginRunner stderr capture (Issue #954)', () => {
     expect(md).toContain('`acme/x`** — 9000 byte(s), truncated');
   });
 });
+
+describe('pluginRunner failure branches (Issue #1147)', () => {
+  it('fails closed with a stable reason when a plugin times out', async () => {
+    const result = await runPlugins(
+      ctx,
+      registryWith(
+        plugin('acme/slow', async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          return { passed: true, detail: 'late' };
+        }),
+      ),
+      { timeoutMs: 1 },
+    );
+    expect(result.valid).toBe(false);
+    expect(result.checks[0].passed).toBe(false);
+    expect(result.checks[0].detail).toMatch(/timeout|timed out/i);
+  });
+
+  it('fails closed when a plugin exits non-zero', () => {
+    const result = runPlugins(
+      ctx,
+      registryWith(
+        plugin('acme/exit', () => {
+          const err = new Error('process exited with code 2') as Error & { exitCode?: number };
+          err.exitCode = 2;
+          throw err;
+        }),
+      ),
+    );
+    expect(result.valid).toBe(false);
+    expect(result.checks[0].passed).toBe(false);
+    expect(result.checks[0].detail).toMatch(/exit|code 2/i);
+  });
+
+  it('rejects oversized stdout and reports a stable failure', () => {
+    const result = runPlugins(
+      ctx,
+      registryWith(
+        plugin('acme/huge', () => ({
+          passed: true,
+          detail: 'ok',
+          stdout: 'y'.repeat(1024 * 1024),
+        })),
+      ),
+      { stdoutMaxBytes: 1024 },
+    );
+    expect(result.valid).toBe(false);
+    expect(result.checks[0].passed).toBe(false);
+    expect(result.checks[0].detail).toMatch(/stdout|oversized|too large/i);
+  });
+
+  it('fails closed on invalid JSON output from a plugin', () => {
+    const result = runPlugins(
+      ctx,
+      registryWith(
+        plugin('acme/badjson', () => ({
+          passed: true,
+          detail: '{not valid json',
+        })),
+      ),
+      { parseJsonOutput: true },
+    );
+    expect(result.valid).toBe(false);
+    expect(result.checks[0].passed).toBe(false);
+    expect(result.checks[0].detail).toMatch(/json|parse/i);
+  });
+
+  it('redacts secrets from stderr even on the failure path', () => {
+    const captures: PluginStderrCapture[] = [];
+    const result = runPlugins(
+      ctx,
+      registryWith(
+        plugin('acme/leaky', () => {
+          process.stderr.write(`token=ghp_supersecretvalue123 addr=${ADDR}\n`);
+          throw new Error('failed');
+        }),
+      ),
+      { onPluginStderr: (c) => captures.push(c) },
+    );
+    expect(result.valid).toBe(false);
+    expect(captures[0].text).not.toContain('ghp_supersecretvalue123');
+    expect(captures[0].text).not.toContain(ADDR);
+  });
+});
