@@ -123,19 +123,6 @@ export interface WebhookConfig {
      */
     oidcToken?: string;
 }
-/**
- * Validate the raw webhook inputs (Issue #1075). Returns `undefined` when
- * `webhook_url` is empty. Throws on a non-HTTPS/private URL or an unknown auth
- * mode so a typo can never downgrade OIDC to HMAC.
- */
-export declare function resolveWebhookConfig(raw: {
-    url: string;
-    secret: string;
-    secretPrevious: string;
-    timeoutMs: number;
-    authMode: string;
-    oidcAudience: string;
-}): WebhookConfig | undefined;
 type RunnerSignalSource = Pick<NodeJS.Process, 'on' | 'removeListener'> & {
     exitCode?: number | string | null;
 };
