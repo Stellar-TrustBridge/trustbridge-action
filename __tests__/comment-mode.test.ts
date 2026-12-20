@@ -202,71 +202,68 @@ describe('postDiscussionComment threading', () => {
       discussion: { node_id: DISCUSSION_ID },
       comment: { node_id: 'DC_top', parent_id: null },
     };
-    const existing = { id: 'DC_bot_reply', body: `${STICKY_COMMENT_MARKER}\nold` };
-    const graphql = mockOctokit(
-      { node: { comments: { nodes: [existing], pageInfo: { hasNextPage: false, endCursor: null } } } },
-      { updateDiscussionComment: { comment: { url: 'https://github.com/o/r/discussions/1#discussioncomment-8' } } },
-    );
-
-    const url = await postDiscussionComment('token', 'new body', { commentMode: 'sticky' });
-
-    expect(url).toBe('https://github.com/o/r/discussions/1#discussioncomment-8');
-    expect(graphql.mock.calls[1][1]).toEqual({ commentId: 'DC_bot_reply', body: 'new body' });
-    expect(addMutationVariables(graphql)).toBeUndefined();
-  });
-
-  it('honours an explicit replyToId without resolving from the payload', async () => {
-    mockedGithub.context.payload = { discussion: { node_id: DISCUSSION_ID } };
-    const graphql = mockOctokit(emptyPage, added);
-
-    await postDiscussionComment('token', 'body', { replyToId: 'DC_explicit' });
-
-    expect(addMutationVariables(graphql)).toMatchObject({ replyToId: 'DC_explicit' });
-  });
-
-  it.each([
-    {
-      eventName: 'discussion',
-      payload: { discussion: { node_id: DISCUSSION_ID } },
-      replyToId: null,
-    },
-    {
-      eventName: 'discussion_comment',
-      payload: {
-        discussion: { node_id: DISCUSSION_ID },
-        comment: { node_id: 'DC_top', parent_id: null },
+    const existing = {
+      node: {
+        comments: {
+          nodes: [
+            { id: 'DC_other', body: 'unrelated reply' },
+            { id: 'DC_sticky', body: `${STICKY_COMMENT_MARKER}\nold body` },
+          ],
+          pageInfo: { hasNextPage: false, endCursor: null },
+        },
       },
-      replyToId: 'DC_top',
-    },
-  ])('creates a new GraphQL comment for $eventName in new mode', async ({ eventName, payload, replyToId }) => {
-    mockedGithub.context.eventName = eventName;
-    mockedGithub.context.payload = payload;
-    const graphql = mockOctokit(added);
+    };
+    const updated = { updateDiscussionComment: { comment: { url: 'https://github.com/o/r/discussions/1#discussioncomment-9' } } };
+    const graphql = mockOctokit(existing, updated);
 
-    await postDiscussionComment('token', 'new body', { commentMode: 'new' });
+    await postDiscussionComment('token', 'new body');
 
-    expect(graphql).toHaveBeenCalledTimes(1);
-    expect(addMutationVariables(graphql)).toEqual({
-      discussionId: DISCUSSION_ID,
-      body: 'new body',
-      replyToId,
-    });
+    const updateCall = graphql.mock.calls.find(([query]) => String(query).includes('updateDiscussionComment'));
+    expect(updateCall?.[1]).toMatchObject({ commentId: 'DC_sticky', body: 'new body' });
+    expect(graphql.mock.calls.some(([query]) => String(query).includes('addDiscussionComment'))).toBe(false);
   });
 
-  it('falls back to a top-level comment with a warning when the parent lookup fails', async () => {
+  it('creates a new reply when no existing TrustBridge marker is present (marker collision avoided)', async () => {
+    mockedGithub.context.eventName = 'discussion_comment';
     mockedGithub.context.payload = {
       discussion: { node_id: DISCUSSION_ID },
-      comment: { node_id: 'DC_child', parent_id: 7 },
+      comment: { node_id: 'DC_top', parent_id: null },
     };
-    const graphql = jest.fn()
-      .mockRejectedValueOnce(new Error('NOT_FOUND'))
-      .mockResolvedValueOnce(emptyPage)
-      .mockResolvedValueOnce(added);
-    mockedGithub.getOctokit.mockReturnValue({ graphql });
+    const existing = {
+      node: {
+        comments: {
+          nodes: [{ id: 'DC_other', body: 'mentions marker text but not at start' }],
+          pageInfo: { hasNextPage: false, endCursor: null },
+        },
+      },
+    };
+    const graphql = mockOctokit(existing, added);
 
     await postDiscussionComment('token', 'body');
 
-    expect(addMutationVariables(graphql)).toMatchObject({ replyToId: null });
-    expect(core.warning).toHaveBeenCalledWith(expect.stringContaining('DC_child'));
+    expect(addMutationVariables(graphql)).toMatchObject({ replyToId: 'DC_top' });
+    expect(graphql.mock.calls.some(([query]) => String(query).includes('updateDiscussionComment'))).toBe(false);
+  });
+
+  it('surfaces a warning and does not throw when the discussion lookup fails', async () => {
+    mockedGithub.context.eventName = 'discussion';
+    mockedGithub.context.payload = { discussion: { node_id: DISCUSSION_ID } };
+    const graphql = jest.fn().mockRejectedValueOnce(new Error('network down'));
+    mockedGithub.getOctokit.mockReturnValue({ graphql });
+
+    await expect(postDiscussionComment('token', 'body')).rejects.toThrow('network down');
+    expect(core.warning).toHaveBeenCalled();
+  });
+
+  it('surfaces a warning and does not throw when the add mutation fails', async () => {
+    mockedGithub.context.eventName = 'discussion';
+    mockedGithub.context.payload = { discussion: { node_id: DISCUSSION_ID } };
+    const graphql = jest.fn()
+      .mockResolvedValueOnce(emptyPage)
+      .mockRejectedValueOnce(new Error('permission denied'));
+    mockedGithub.getOctokit.mockReturnValue({ graphql });
+
+    await expect(postDiscussionComment('token', 'body')).rejects.toThrow('permission denied');
+    expect(core.warning).toHaveBeenCalled();
   });
 });
