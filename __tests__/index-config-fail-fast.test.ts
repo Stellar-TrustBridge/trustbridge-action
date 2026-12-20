@@ -1,6 +1,10 @@
 /**
  * Issue #987 — invalid config must fail before any Octokit/Horizon client is
  * constructed or any network request is made.
+ *
+ * Issue #1105 — extend fail-fast coverage to additional config validation
+ * branches in run() (missing required inputs, malformed asset_code, and
+ * invalid horizon_url) so the config gate is exercised end-to-end.
  */
 import * as core from '@actions/core';
 import * as github from '@actions/github';
@@ -43,6 +47,10 @@ describe('run() fails fast on invalid config (Issue #987)', () => {
   const cases: Array<[string, Record<string, string>]> = [
     ['a malformed stellar_address', { ...base, stellar_address: 'not-an-address' }],
     ['a malformed asset_issuer contract address', { ...base, asset_issuer: 'C' + 'A'.repeat(10) }],
+    ['a missing stellar_address', { ...base, stellar_address: '' }],
+    ['a missing asset_code', { ...base, asset_code: '' }],
+    ['a malformed asset_code', { ...base, asset_code: 'USDC-1' }],
+    ['a malformed horizon_url', { ...base, horizon_url: 'not-a-url' }],
   ];
 
   it.each(cases)('makes zero network calls and builds no Octokit for %s', async (_label, inputs) => {
