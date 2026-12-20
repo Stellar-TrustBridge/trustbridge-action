@@ -87,6 +87,26 @@ Do not merge a `--force` audit fix without the parent upgrade, the `dist/`
 rebuild, and a passing test run — a forced lockfile change without a rebuilt
 bundle leaves the vulnerable code in the shipped Action.
 
+### Moderate advisories (e.g. `fast-xml-parser <=5.12.0`)
+
+Moderate advisories are handled with the same discipline as high-severity ones,
+but the non-breaking `npm audit fix` path is preferred when it is sufficient:
+
+1. **Identify the parent package**: run `npm ls fast-xml-parser` to find which
+   direct dependency pulls it in.
+2. **Apply the non-breaking fix**: run `npm audit fix` (without `--force`) and
+   confirm `package-lock.json` resolves `fast-xml-parser` to a fixed release.
+   Only escalate to a parent upgrade (as above) if the non-breaking path cannot
+   clear the advisory.
+3. **Verify the audit is clean**: `npm audit --omit=dev` must no longer report
+   the `fast-xml-parser` advisory.
+4. **Rebuild `dist/`**: run `npm run build` and commit `dist/index.js` so the
+   shipped bundle contains the fixed parser.
+5. **Run the full test suite**: `npm test` must pass, including the XML parser
+   tests covering malformed and oversized input.
+6. **Update the license report**: if the dependency tree changed, regenerate
+   `docs/LICENSE_REPORT.md` so it stays aligned with `package-lock.json`.
+
 ## GitHub Actions SHA Pinning
 
 All third-party GitHub Actions used in `.github/workflows/` and

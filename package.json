@@ -45,7 +45,8 @@
     "node-fetch": "^2.7.0"
   },
   "overrides": {
-    "@fastify/busboy": "^3.2.2"
+    "@fastify/busboy": "^3.2.2",
+    "fast-xml-parser": "^5.12.1"
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
