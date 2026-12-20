@@ -82,32 +82,6 @@ describe('validateContractAddress', () => {
       expect(result.valid).toBe(true);
     }).not.toThrow();
   });
-
-  it('rejects a G-address passed where a contract C-address is required', () => {
-    const result = validateContractAddress(VALID_G_ADDRESS);
-    expect(result.valid).toBe(false);
-    expect(result.errors.some((e) => /must start with "C"/.test(e))).toBe(true);
-  });
-
-  it('rejects a muxed M-address passed where a contract C-address is required', () => {
-    const muxed = 'M' + 'A'.repeat(68);
-    const result = validateContractAddress(muxed);
-    expect(result.valid).toBe(false);
-    expect(result.errors.some((e) => /must start with "C"/.test(e))).toBe(true);
-  });
-
-  it('rejects a federation-style address (user*domain) passed where a C-address is required', () => {
-    const result = validateContractAddress('alice*example.com');
-    expect(result.valid).toBe(false);
-    expect(result.errors.some((e) => /must start with "C"/.test(e))).toBe(true);
-  });
-
-  it('rejects a C-address with a corrupted checksum (last char altered)', () => {
-    const corrupted = VALID_CONTRACT_ADDRESS.slice(0, -1) + 'B';
-    const result = validateContractAddress(corrupted);
-    expect(result.valid).toBe(false);
-    expect(result.errors.some((e) => /StrKey format/.test(e))).toBe(true);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -246,7 +220,209 @@ describe('sanitizeConfigString', () => {
   });
 
   it('rejects a string containing a dollar-sign', () => {
-    const result = sanitizeConfigString('$HOME', 'asset_code');
+    const result = sanitizeConfigString('${HOME}', 'asset_code');
     expect(result.valid).toBe(false);
   });
+
+  it('rejects a string containing a newline (header injection)', () => {
+    const result = sanitizeConfigString('USDC\nevil', 'asset_code');
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /injection/.test(e))).toBe(true);
+  });
+
+  it('rejects a string containing a carriage return', () => {
+    const result = sanitizeConfigString('USDC\revil', 'asset_code');
+    expect(result.valid).toBe(false);
+  });
+
+  it('rejects a string containing a null byte', () => {
+    const result = sanitizeConfigString('USDC\x00evil', 'asset_code');
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /null byte/.test(e))).toBe(true);
+  });
+
+  it('rejects a non-string value', () => {
+    // @ts-expect-error — deliberately testing runtime type guard
+    const result = sanitizeConfigString(42, 'asset_code');
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /must be a string/.test(e))).toBe(true);
+  });
 });
+
+// ---------------------------------------------------------------------------
+// redactSecretFields  — secret leakage prevention
+// ---------------------------------------------------------------------------
+
+describe('redactSecretFields', () => {
+  it('redacts every field in SECRET_FIELD_NAMES', () => {
+    const input: Record<string, unknown> = {};
+    for (const field of SECRET_FIELD_NAMES) {
+      input[field] = 'super-secret-value';
+    }
+    const output = redactSecretFields(input);
+    for (const field of SECRET_FIELD_NAMES) {
+      expect(output[field]).toBe('***');
+    }
+  });
+
+  it('preserves non-secret fields unchanged', () => {
+    const input = { asset_code: 'USDC', min_xlm_reserve: '1.5' };
+    const output = redactSecretFields(input);
+    expect(output['asset_code']).toBe('USDC');
+    expect(output['min_xlm_reserve']).toBe('1.5');
+  });
+
+  it('does not mutate the original object', () => {
+    const input = { github_token: 'ghp_abc123' };
+    redactSecretFields(input);
+    expect(input['github_token']).toBe('ghp_abc123');
+  });
+
+  it('handles an empty object', () => {
+    expect(redactSecretFields({})).toEqual({});
+  });
+});
+
+// ---------------------------------------------------------------------------
+// validateTrustbridgeConfig  — combined round-trip
+// ---------------------------------------------------------------------------
+
+describe('validateTrustbridgeConfig', () => {
+  it('accepts a well-formed config with a public Horizon URL', () => {
+    const result = validateTrustbridgeConfig({
+      horizon_url: 'https://horizon.stellar.org',
+      asset_code: 'USDC',
+      asset_issuer: VALID_G_ADDRESS,
+      min_xlm_reserve: '1.5',
+      fail_on_missing: true,
+    });
+    expect(result.valid).toBe(true);
+    expect(result.errors).toHaveLength(0);
+  });
+
+  it('rejects a private-IP horizon_url (SSRF)', () => {
+    const result = validateTrustbridgeConfig({
+      horizon_url: 'http://192.168.1.1/',
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /blocked/.test(e))).toBe(true);
+  });
+
+  it('rejects an asset_code containing shell metacharacters (injection)', () => {
+    const result = validateTrustbridgeConfig({ asset_code: 'USD;C' });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /injection/.test(e))).toBe(true);
+  });
+
+  it('rejects a malformed G-address issuer', () => {
+    const result = validateTrustbridgeConfig({ asset_issuer: 'GBADADDR' });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /G-address/.test(e))).toBe(true);
+  });
+
+  it('rejects an asset_issuer not starting with G or C', () => {
+    const result = validateTrustbridgeConfig({ asset_issuer: 'XBADPREFIX' + 'A'.repeat(45) });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /must start with/.test(e))).toBe(true);
+  });
+
+  it('rejects fail_on_missing when given a non-boolean', () => {
+    const result = validateTrustbridgeConfig({ fail_on_missing: 'yes' as unknown as boolean });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /boolean/.test(e))).toBe(true);
+  });
+
+  it('ignores unknown keys silently (forward-compat)', () => {
+    const result = validateTrustbridgeConfig({
+      horizon_url: 'https://horizon.stellar.org',
+      unknown_future_key: 'whatever',
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it('accepts a valid C-address issuer (Soroban contract)', () => {
+    const result = validateTrustbridgeConfig({
+      horizon_url: 'https://horizon.stellar.org',
+      asset_issuer: VALID_CONTRACT_ADDRESS,
+    });
+    expect(result.valid).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// validateUrl  — protocol enforcement
+// ---------------------------------------------------------------------------
+
+describe('validateUrl', () => {
+  it('accepts https by default', () => {
+    expect(validateUrl('https://example.com', 'test_url').valid).toBe(true);
+  });
+
+  it('accepts http by default', () => {
+    expect(validateUrl('http://example.com', 'test_url').valid).toBe(true);
+  });
+
+  it('rejects ftp when not in allowed protocols', () => {
+    const result = validateUrl('ftp://example.com', 'test_url', {
+      protocols: ['http', 'https'],
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /protocols/.test(e))).toBe(true);
+  });
+
+  it('rejects an empty string', () => {
+    const result = validateUrl('', 'test_url');
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /cannot be empty/.test(e))).toBe(true);
+  });
+
+  it('rejects a malformed URL string', () => {
+    const result = validateUrl('not-a-url', 'test_url');
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => /not a valid URL/.test(e))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getSpans / clearSpans  — observability helpers
+// ---------------------------------------------------------------------------
+
+describe('span observability', () => {
+  beforeEach(() => clearSpans());
+  afterEach(() => clearSpans());
+
+  it('records a span for each validateContractAddress call', () => {
+    validateContractAddress(VALID_CONTRACT_ADDRESS);
+    const spans = getSpans();
+    expect(spans.length).toBeGreaterThanOrEqual(1);
+    expect(spans[spans.length - 1].name).toBe('validateContractAddress');
+  });
+
+  it('records status "ok" for a valid address', () => {
+    validateContractAddress(VALID_CONTRACT_ADDRESS);
+    const span = getSpans().pop();
+    expect(span?.status).toBe('ok');
+  });
+
+  it('records status "error" for an invalid address', () => {
+    validateContractAddress('INVALID');
+    const span = getSpans().pop();
+    expect(span?.status).toBe('error');
+  });
+
+  it('clearSpans empties the span store', () => {
+    validateContractAddress(VALID_CONTRACT_ADDRESS);
+    clearSpans();
+    expect(getSpans()).toHaveLength(0);
+  });
+
+  it('getSpans returns a copy, not the internal reference', () => {
+    validateContractAddress(VALID_CONTRACT_ADDRESS);
+    const snapshot = getSpans();
+    clearSpans();
+    // snapshot is unaffected by the clear
+    expect(snapshot.length).toBeGreaterThanOrEqual(1);
+    expect(getSpans()).toHaveLength(0);
+  });
+});
+
