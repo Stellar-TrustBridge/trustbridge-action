@@ -228,7 +228,7 @@ export function createProxyAgent(
 
   try {
     const safeProxyUrl = redactProxyUrl(cfg.proxyUrl);
-    logger.info('Creating proxy agent', {
+    logger.debug('Creating proxy agent', {
       component: 'proxy',
       proxyUrl: safeProxyUrl,
       targetHost,
@@ -249,7 +249,12 @@ export function createProxyAgent(
  *
  * SSRF protections remain active — the proxy agent only handles transport.
  */
-export function createProxiedFetch(config?: ProxyConfig) {
+export function createProxiedFetch(
+  config?: ProxyConfig,
+): ((
+  url: string | import('node-fetch').Request,
+  init?: import('node-fetch').RequestInit,
+) => Promise<import('node-fetch').Response>) | undefined {
   const cfg = config ?? getProxyConfig();
   if (!cfg.proxyUrl) {
     // No proxy configured — return the default fetch unchanged.
@@ -270,6 +275,18 @@ export function createProxiedFetch(config?: ProxyConfig) {
     const { default: fetch } = await import('node-fetch');
     return fetch(url, { ...init, agent });
   };
+}
+
+/**
+ * Fetch for outbound non-GitHub HTTP typed as the global `fetch` (Issue #1081).
+ *
+ * Routes through {@link createProxiedFetch} when a proxy is configured and
+ * otherwise defers to the global `fetch`, looked up per call. Proxied responses
+ * come from `node-fetch`, so `response.body` is a Node stream, not a web stream.
+ */
+export function resolveOutboundFetch(): typeof globalThis.fetch {
+  const proxied = createProxiedFetch() as unknown as typeof globalThis.fetch | undefined;
+  return proxied ?? ((...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args));
 }
 
 /**

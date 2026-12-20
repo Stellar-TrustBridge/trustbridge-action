@@ -1,3 +1,4 @@
+import { resolveOutboundFetch } from './proxy';
 import {
   HorizonAccount,
   findTrustlineBalance,
@@ -244,7 +245,7 @@ export async function detectNetworkMismatch(
 
   try {
     const fetcher =
-      fetchFn ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+      fetchFn ?? resolveOutboundFetch();
     const response = await fetcher(checkUrl, {
       method: "GET",
       headers: { Accept: "application/json" },
@@ -545,7 +546,8 @@ export function homeDomainRemediation(
  * - `lagSeconds`      — measured lag, or null when unavailable
  * - `latestLedger`    — latest ledger sequence, or null
  * - `message`         — human-readable detail line (safe for Markdown comment)
- * - `blocksValid`     — true when `ledgerFreshnessFailOnStale=true` AND status='stale'
+ * - `blocksValid`     — true when `ledgerFreshnessFailOnStale=true` AND the node is not provably
+ *                       fresh (status 'stale' or 'unknown'; unknown fails closed)
  */
 export interface LedgerFreshnessCheckResult {
   fresh?: boolean;
