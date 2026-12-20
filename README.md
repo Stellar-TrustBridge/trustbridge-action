@@ -807,3 +807,6 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-1142 -->
 - #1142: Raise branch coverage of logger.ts from 77.72% to at least 85%
+
+<!-- handsoff-issue-1157 -->
+- #1157: Raise branch coverage of webhook.ts from 87.69% to at least 85%
