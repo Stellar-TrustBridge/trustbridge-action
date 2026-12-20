@@ -20,6 +20,8 @@
  * - The root endpoint gives a single authoritative freshness signal for
  *   the whole node, regardless of which account is being checked.
  *
+ * Unknown outcomes (fetch error, missing/unparseable timestamp, clock skew) fail
+ * closed: `fresh: false` with a stable `reason` (FRESHNESS_REASONS).
  * Default behaviour: warn (not fail) when stale. Set
  * `ledger_freshness_fail_on_stale: true` to hard-fail.
  * The guard is opt-in: disabled by default to preserve backward
@@ -34,9 +36,18 @@ export interface HorizonRootResponse {
     /** Sequence number of the latest ledger known to the core validator. */
     core_latest_ledger?: number;
 }
+/** Stable, documented reasons a freshness check did not pass (docs/TROUBLESHOOTING.md). */
+export declare const FRESHNESS_REASONS: readonly ["fetch_failed", "missing_closed_at", "unparseable_closed_at", "clock_skew", "stale"];
+export type FreshnessReason = (typeof FRESHNESS_REASONS)[number];
 export interface FreshnessCheckResult {
-    /** Whether the freshness check considers the node fresh enough. */
+    /**
+     * Whether the freshness check considers the node fresh enough. Fails closed:
+     * `false` whenever freshness cannot be established (status 'unknown'), not
+     * just when the node is provably stale.
+     */
     fresh: boolean;
+    /** Stable reason for a non-ok outcome; absent when status is 'ok'. */
+    reason?: FreshnessReason;
     /**
      * Lag in seconds between the latest ledger close time and now.
      * Null if the root endpoint did not return a usable timestamp.
@@ -49,7 +60,7 @@ export interface FreshnessCheckResult {
     /**
      * 'ok'      — within threshold
      * 'stale'   — lag exceeded threshold
-     * 'unknown' — could not read the freshness signal (endpoint error / missing field)
+     * 'unknown' — could not read the freshness signal (endpoint error / missing field); fails closed (`fresh: false`)
      */
     status: 'ok' | 'stale' | 'unknown';
 }

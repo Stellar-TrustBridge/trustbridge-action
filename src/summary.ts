@@ -476,6 +476,8 @@ export interface JobSummaryReportLike {
   jsonArtifact: string;
   /** Job-level outcome (Issue #899), rendered as its own row when present. */
   jobOutcome?: string;
+  /** Ledger freshness probe outcome (Issue #1078), present only when the guard ran. */
+  ledgerFreshness?: { status: 'ok' | 'stale' | 'unknown'; lagSeconds: number | null; blocked: boolean };
 }
 
 /**
@@ -511,6 +513,13 @@ function formatJobSummaryMarkdownRaw(
     `| Total errors | ${report.totalErrors} |`,
     `| Average latency | ${report.latencyMs === null ? '_none recorded_' : `${report.latencyMs.toFixed(1)} ms`} |`,
     ...(report.jobOutcome ? [`| Job outcome | ${report.jobOutcome} |`] : []),
+    ...(report.ledgerFreshness
+      ? [
+          `| Ledger freshness | ${report.ledgerFreshness.status}` +
+            `${report.ledgerFreshness.lagSeconds === null ? '' : ` (lag ${report.ledgerFreshness.lagSeconds.toFixed(1)} s)`}` +
+            `${report.ledgerFreshness.blocked ? ', run blocked' : ''} |`,
+        ]
+      : []),
   ];
   const failureCodes = report.failureCodes.length > 0
     ? [`| Failure codes | ${report.failureCodes.map((code) => `HTTP ${code}`).join(', ')} |`]
