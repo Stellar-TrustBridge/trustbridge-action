@@ -154,6 +154,56 @@ describe('runBatchValidation with maxAddresses (Issue #911)', () => {
   });
 });
 
+describe('runBatchValidation partial failures and per-address deadlines (Issue #1159)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('returns a result for every address when some Horizon calls fail', async () => {
+    const list = addresses(3);
+    mockFetchAccount
+      .mockResolvedValueOnce({ account_id: list[0], balances: [] } as unknown as horizon.AccountResponse)
+      .mockRejectedValueOnce(new horizon.HorizonError('Not found', 404))
+      .mockResolvedValueOnce({ account_id: list[2], balances: [] } as unknown as horizon.AccountResponse);
+
+    const results = await runBatchValidation(list, CONFIG, CONFIG.horizonUrl, {
+      maxAddresses: 3,
+      requestDelayMs: 0,
+    });
+
+    expect(results).toHaveLength(3);
+    expect(mockFetchAccount).toHaveBeenCalledTimes(3);
+    const failed = results.filter((r) => r.error !== undefined);
+    expect(failed).toHaveLength(1);
+    expect(failed[0].address).toBe(list[1]);
+  });
+
+  it('surfaces a per-address deadline expiry without aborting the rest of the batch', async () => {
+    const list = addresses(2);
+    mockFetchAccount
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            setTimeout(() => reject(new Error('deadline exceeded')), 5);
+          }),
+      )
+      .mockResolvedValueOnce({ account_id: list[1], balances: [] } as unknown as horizon.AccountResponse);
+
+    const results = await runBatchValidation(list, CONFIG, CONFIG.horizonUrl, {
+      maxAddresses: 2,
+      requestDelayMs: 0,
+      perAddressTimeoutMs: 1,
+    });
+
+    expect(results).toHaveLength(2);
+    const timedOut = results.find((r) => r.address === list[0]);
+    expect(timedOut).toBeDefined();
+    expect(timedOut?.error).toBeDefined();
+    const ok = results.find((r) => r.address === list[1]);
+    expect(ok?.error).toBeUndefined();
+  });
+});
+
 describe('run() batch_max_addresses wiring (Issue #911)', () => {
   const PRIMARY = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 
