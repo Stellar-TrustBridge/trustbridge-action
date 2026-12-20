@@ -801,3 +801,6 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-770 -->
 - #770: Harden validation.ts for empty stellar_addresses JSON and oversized maps
+
+<!-- handsoff-issue-1164 -->
+- #1164: Add a dedicated test file for reasonCodes.ts helpers
