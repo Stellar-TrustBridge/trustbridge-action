@@ -12,6 +12,10 @@ function stripFileUrl(value) {
   return value.replace(/^file:\/\//i, '');
 }
 
+function stripWebpackScheme(value) {
+  return value.replace(/^webpack:\/\//i, '');
+}
+
 function repoRelativePath(value, mapPath) {
   const original = toPosix(value);
   const withoutUrl = stripFileUrl(original);
@@ -36,11 +40,21 @@ function repoRelativePath(value, mapPath) {
     return candidate.replace(/^\/+/, '');
   }
 
+  if (/^webpack:\/\//i.test(original)) {
+    const webpackPath = stripWebpackScheme(original).replace(/^\/+/, '');
+    const srcIndex = webpackPath.indexOf('src/');
+    if (srcIndex >= 0) return webpackPath.slice(srcIndex);
+    return webpackPath;
+  }
+
   if (!withoutUrl.startsWith('./') && !withoutUrl.startsWith('../')) return withoutUrl;
   return toPosix(path.relative(repoRoot, path.resolve(path.dirname(mapPath), candidate)));
 }
 
 function normalizeMap(map, mapPath) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) {
+    throw new TypeError('normalizeMap expects a source-map object');
+  }
   const normalized = { ...map };
   if (Array.isArray(map.sources)) {
     normalized.sources = map.sources.map((source) => repoRelativePath(source, mapPath));
