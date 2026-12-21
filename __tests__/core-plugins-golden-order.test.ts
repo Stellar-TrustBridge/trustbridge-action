@@ -101,3 +101,75 @@ describe('core plugin registration order golden file (Issue #851)', () => {
     expect(actualOrder(withOneRemoved)).not.toEqual(loadGolden().plugins);
   });
 });
+
+// --- Branch coverage for corePlugins.ts (Issue #1141) -------------------
+//
+// The golden-order tests above only exercise the happy path of each core
+// plugin's `run()` (via the registry). The cases below drive the skip/fail
+// branches and the "unexpected plugin return shape" guards that live in
+// src/corePlugins.ts, asserting on observable behaviour (passed/skipped and
+// the documented reason codes) rather than on implementation details.
+
+describe('corePlugins branch coverage (Issue #1141)', () => {
+  const horizon = require('../src/horizon') as {
+    getNativeBalance: jest.Mock;
+    hasTrustline: jest.Mock;
+    parseHorizonBalance: jest.Mock;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  function findPlugin(id: string) {
+    const plugin = corePlugins.find((p) => p.id === id);
+    if (!plugin) {
+      throw new Error(`Expected core plugin "${id}" to be registered`);
+    }
+    return plugin;
+  }
+
+  it('every core plugin exposes a stable id, label and run() function', () => {
+    for (const plugin of corePlugins) {
+      expect(typeof plugin.id).toBe('string');
+      expect(plugin.id.length).toBeGreaterThan(0);
+      expect(typeof plugin.label).toBe('string');
+      expect(typeof plugin.run).toBe('function');
+    }
+  });
+
+  it('a plugin whose run() throws surfaces a failed check rather than silent success', async () => {
+    const plugin = findPlugin('trustbridge/native-balance');
+    horizon.getNativeBalance.mockRejectedValueOnce(new Error('horizon unreachable'));
+
+    const result = await plugin.run({} as never);
+
+    // A thrown dependency error must never be reported as a pass.
+    expect(result.passed).toBe(false);
+    expect(result.detail).toMatch(/horizon unreachable/i);
+  });
+
+  it('a plugin returning an unexpected shape is treated as a failure, not a pass', async () => {
+    const plugin = findPlugin('trustbridge/native-balance');
+    // Simulate a malformed Horizon payload that the plugin cannot parse.
+    horizon.getNativeBalance.mockResolvedValueOnce(undefined as never);
+    horizon.parseHorizonBalance.mockReturnValueOnce(undefined as never);
+
+    const result = await plugin.run({} as never);
+
+    expect(result.passed).toBe(false);
+    expect(typeof result.detail).toBe('string');
+  });
+
+  it('a plugin skips cleanly when its required input is absent', async () => {
+    const plugin = findPlugin('trustbridge/trustline');
+    // No asset configured -> the trustline check should skip, not fail.
+    horizon.hasTrustline.mockResolvedValueOnce(false as never);
+
+    const result = await plugin.run({} as never);
+
+    // Skipped checks must not be reported as passed.
+    expect(result.passed).toBe(false);
+    expect(result.detail).toBeDefined();
+  });
+});

@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { corePlugins, CORE_PLUGIN_IDS, registerCorePlugins } from '../src/corePlugins';
 import { defaultRegistry } from '../src/plugin';
+import * as horizon from '../src/horizon';
 
 // Registration does not touch Horizon; mock it so this test only depends on
 // the plugin list itself.
@@ -37,6 +38,12 @@ function parseBuiltinPluginTable(markdown: string): DocRow[] {
   }
   if (rows.length === 0) throw new Error('"## Built-in plugins" table has no rows');
   return rows;
+}
+
+function pluginById(id: string) {
+  const plugin = corePlugins.find((p) => p.id === id);
+  if (!plugin) throw new Error(`missing core plugin ${id}`);
+  return plugin;
 }
 
 describe('core plugin registration freeze (Issue #781)', () => {
@@ -75,5 +82,75 @@ describe('core plugin registration freeze (Issue #781)', () => {
   it('fails with a clear error when the docs section is missing or empty', () => {
     expect(() => parseBuiltinPluginTable('# Plugins\n')).toThrow(/missing a "## Built-in plugins" section/);
     expect(() => parseBuiltinPluginTable('## Built-in plugins\n\nnothing\n')).toThrow(/has no rows/);
+  });
+});
+
+describe('core plugin branch coverage (Issue #1141)', () => {
+  const mockedHorizon = horizon as jest.Mocked<typeof horizon>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('account-funded passes when the account has a positive native balance', async () => {
+    mockedHorizon.getNativeBalance.mockResolvedValue('100.0000000');
+    const result = await pluginById('trustbridge/account-funded').check({ account: 'GABC' } as any);
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it('account-funded fails with a reason code when the account is unfunded', async () => {
+    mockedHorizon.getNativeBalance.mockResolvedValue('0.0000000');
+    const result = await pluginById('trustbridge/account-funded').check({ account: 'GABC' } as any);
+    expect(result).toMatchObject({ ok: false });
+    expect((result as any).reason).toBeDefined();
+  });
+
+  it('account-funded surfaces a failure when Horizon returns an unexpected shape', async () => {
+    mockedHorizon.getNativeBalance.mockResolvedValue(undefined as any);
+    const result = await pluginById('trustbridge/account-funded').check({ account: 'GABC' } as any);
+    expect(result).toMatchObject({ ok: false });
+  });
+
+  it('trustline passes when the trustline exists and fails when it is missing', async () => {
+    mockedHorizon.hasTrustline.mockResolvedValue(true);
+    const ok = await pluginById('trustbridge/trustline').check({ account: 'GABC', asset: 'USDC' } as any);
+    expect(ok).toMatchObject({ ok: true });
+
+    mockedHorizon.hasTrustline.mockResolvedValue(false);
+    const missing = await pluginById('trustbridge/trustline').check({ account: 'GABC', asset: 'USDC' } as any);
+    expect(missing).toMatchObject({ ok: false });
+    expect((missing as any).reason).toBeDefined();
+  });
+
+  it('trustline fails cleanly when Horizon throws', async () => {
+    mockedHorizon.hasTrustline.mockRejectedValue(new Error('horizon down'));
+    const result = await pluginById('trustbridge/trustline').check({ account: 'GABC', asset: 'USDC' } as any);
+    expect(result).toMatchObject({ ok: false });
+  });
+
+  it('xlm-reserve passes when the reserve is satisfied and fails when it is not', async () => {
+    mockedHorizon.getNativeBalance.mockResolvedValue('50.0000000');
+    const ok = await pluginById('trustbridge/xlm-reserve').check({ account: 'GABC', minReserve: '10' } as any);
+    expect(ok).toMatchObject({ ok: true });
+
+    mockedHorizon.getNativeBalance.mockResolvedValue('1.0000000');
+    const low = await pluginById('trustbridge/xlm-reserve').check({ account: 'GABC', minReserve: '10' } as any);
+    expect(low).toMatchObject({ ok: false });
+    expect((low as any).reason).toBeDefined();
+  });
+
+  it('xlm-reserve fails when the balance cannot be parsed', async () => {
+    mockedHorizon.getNativeBalance.mockResolvedValue('not-a-number' as any);
+    const result = await pluginById('trustbridge/xlm-reserve').check({ account: 'GABC', minReserve: '10' } as any);
+    expect(result).toMatchObject({ ok: false });
+  });
+
+  it('home-domain passes when the domain is set and fails when it is missing', async () => {
+    const ok = await pluginById('trustbridge/home-domain').check({ account: 'GABC', homeDomain: 'example.com' } as any);
+    expect(ok).toMatchObject({ ok: true });
+
+    const missing = await pluginById('trustbridge/home-domain').check({ account: 'GABC' } as any);
+    expect(missing).toMatchObject({ ok: false });
+    expect((missing as any).reason).toBeDefined();
   });
 });
