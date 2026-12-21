@@ -124,6 +124,12 @@ export declare class HorizonCircuitOpenError extends HorizonError {
 /** Is this error a circuit-breaker fast-fail (Issue #434)? */
 export declare function isCircuitOpenError(error: unknown): error is HorizonCircuitOpenError;
 /**
+ * Validate `horizon_pin_fingerprint`. Returns the trimmed value ('' disables
+ * pinning) and throws when it is not a SHA-256 fingerprint, so a typo fails
+ * before any request instead of being reported as a MITM.
+ */
+export declare function parsePinFingerprint(raw: string | undefined): string;
+/**
  * Verify the TLS certificate fingerprint of a Horizon endpoint against an
  * expected SHA-256 fingerprint (Issue #303).
  *
@@ -135,6 +141,11 @@ export declare function isCircuitOpenError(error: unknown): error is HorizonCirc
  */
 export declare function checkCertificatePin(horizonUrl: string, expectedFingerprint: string): Promise<void>;
 export type FetchLike = (url: string | import('node-fetch').Request, init?: import('node-fetch').RequestInit) => Promise<import('node-fetch').Response>;
+/**
+ * Transport for Horizon requests: pinned when a pin is configured, through the
+ * proxy when one is configured, plain `node-fetch` otherwise.
+ */
+export declare function resolveHorizonFetch(pinFingerprint?: string): Promise<FetchLike>;
 export interface FetchAccountOptions {
     timeoutMs?: number;
     maxRetries?: number;
@@ -187,7 +198,10 @@ export interface FetchAccountOptions {
     allowCrossNetworkFailover?: boolean;
     /** Optional secondary Horizon URL used for same-network failover. */
     secondaryHorizonUrl?: string;
-    /** Optional SHA-256 TLS certificate fingerprint pin (Issue #303). */
+    /**
+     * Optional SHA-256 TLS certificate fingerprint pin (Issue #303), enforced on
+     * the primary and fallback endpoints. Ignored when `fetchFn` is injected.
+     */
     pinFingerprint?: string;
 }
 export declare const DEFAULT_NEGATIVE_CACHE_TTL_MS = 15000;

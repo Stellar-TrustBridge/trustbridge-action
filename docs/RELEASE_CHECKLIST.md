@@ -16,6 +16,15 @@ Related docs: [Breaking Changes](BREAKING_CHANGES.md) · [License Report](LICENS
 - Keep an eye on XLM fee buffer guidance in the docs if the validation defaults change; the release checklist should point maintainers back to the current remediation copy.
 - **License report**: verify the release workflow attached `licenses-report.json` and `licenses-report.md` to the GitHub Release assets. If a new runtime dependency was added since the last release, check its SPDX identifier against the compatibility table in [docs/LICENSE_REPORT.md](LICENSE_REPORT.md) before publishing.
 
+## Node.js runtime (node20 → node24)
+
+The first release containing the `runs.using: node24` change ships as a **minor**
+version bump, not a patch.
+
+- [ ] `action.yml` `runs.using`, `package.json` `engines`, the `tsconfig.json` target, and every workflow `node-version` agree (enforced by `__tests__/entry-point-sync.test.ts`).
+- [ ] `dist/` was rebuilt on Node 24 and `npm run verify:dist` passes.
+- [ ] Release notes say self-hosted runners must be v2.327.1 or later. GHES operators must confirm their runner version before upgrading.
+
 ## Breaking changes gate
 
 Before tagging, decide whether the release is a **major** bump (for example `v1.x.y` → `v2.0.0`) and whether any action input was renamed, removed, or had its default changed.
