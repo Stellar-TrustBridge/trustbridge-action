@@ -41,6 +41,41 @@ describe('parseRosterCsv dialects (Issue #953)', () => {
     expect(() => parseRosterCsv('\uFEFF')).toThrow('Roster CSV is empty');
   });
 
+  it('reports malformed rows with missing or invalid addresses without dropping valid ones', () => {
+    const csv = `login,address\ncarol,not-an-address\ndave,${ADDR_1}\n,${ADDR_2}\n`;
+    const result = parseRosterCsv(csv);
+    expect(result.addresses).toEqual([ADDR_1]);
+    expect(result.invalid.map((r) => r.lineNumber)).toEqual([2, 4]);
+    expect(result.invalid.every((r) => typeof r.reason === 'string' && r.reason.length > 0)).toBe(true);
+  });
+
+  it('treats a header-only CSV as zero data rows', () => {
+    const result = parseRosterCsv('login,address\n');
+    expect(result.addresses).toEqual([]);
+    expect(result.summary.totalDataRows).toBe(0);
+    expect(result.summary.validCount).toBe(0);
+  });
+
+  it('skips blank lines between data rows', () => {
+    const result = parseRosterCsv(`login,address\n\n${ADDR_1}\n\n${ADDR_2}\n`);
+    expect(result.addresses).toEqual([ADDR_1, ADDR_2]);
+    expect(result.invalid).toEqual([]);
+  });
+
+  it('handles quoted fields containing embedded newlines', () => {
+    const csv = `login,name,address\nalice,"Doe,\nAlice",${ADDR_1}\n`;
+    const result = parseRosterCsv(csv);
+    expect(result.addressMap).toEqual({ alice: ADDR_1 });
+    expect(result.invalid).toEqual([]);
+  });
+
+  it('rejects a row whose quoted field has trailing characters after the closing quote', () => {
+    const csv = `login,address\n"alice"x,${ADDR_1}\nbob,${ADDR_2}\n`;
+    const result = parseRosterCsv(csv);
+    expect(result.addresses).toEqual([ADDR_2]);
+    expect(result.invalid.map((r) => r.lineNumber)).toEqual([2]);
+  });
+
   it.each([['=1+1', true], ['+1', true], ['-2', true], ['@x', true], ['alice', false], ['', false]])(
     'isCsvFormulaCell(%p) === %p',
     (cell, expected) => expect(isCsvFormulaCell(cell as string)).toBe(expected),

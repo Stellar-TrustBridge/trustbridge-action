@@ -816,3 +816,6 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-1164 -->
 - #1164: Add a dedicated test file for reasonCodes.ts helpers
+
+<!-- handsoff-issue-1139 -->
+- #1139: Raise branch coverage of soroban.ts from 73.1% to at least 85%
