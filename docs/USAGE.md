@@ -1152,6 +1152,7 @@ Maintainers testing on their own issues or branches can opt in to skipping walle
 - **Default off**: `skip_for_maintainers: false` by default.
 - **CODEOWNERS detection**: Auto-detects maintainers from `.github/CODEOWNERS`, `CODEOWNERS`, or `docs/CODEOWNERS` (or custom `codeowners_path`).
 - **Skip behavior**: When the event actor matches CODEOWNERS or `maintainers_allowlist`, TrustBridge logs an informational message, outputs `ready: true` and `reason_code: MAINTAINER_SKIPPED`, and skips all comment posting and Horizon queries.
+- **Run path (Issue #1084)**: `run()` resolves the flag with `resolveMaintainerSkipInput` (canonical `skip_for_maintainers`, deprecated `skip_if_maintainer` fallback, warning on disagreement) and checks `github.context.actor` with `isMaintainerActor` against CODEOWNERS plus `maintainers_allowlist`. The gate runs right after input-conflict and token checks, before the milestone gate. A skip records the `skipped` job outcome and sets `checks_json: []`. If CODEOWNERS cannot be loaded, a warning is logged and only `maintainers_allowlist` is consulted; a non-maintainer actor always runs the full checks.
 - **Branch safety**:
   - TrustBridge **never reads CODEOWNERS from untrusted fork PR branches**.
   - On pull requests from forks, it queries the trusted base branch via the GitHub API. If inaccessible, it safely falls back to standard validation without skipping.

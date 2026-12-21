@@ -312,6 +312,9 @@ outputs:
   snooze_expired:
     description: "\"true\" when this run's comment was posted because an active snooze window just lapsed (Issue #799)"
     value: ${{ steps.run-trustbridge.outputs.snooze_expired }}
+  validation_json_path:
+    description: "Absolute path of the validation JSON written when write_validation_json is true; empty otherwise (Issue #1082)"
+    value: ${{ steps.run-trustbridge.outputs.validation_json_path }}
 
   # ── Timing breakdown ──────────────────────────────────────────────────
 

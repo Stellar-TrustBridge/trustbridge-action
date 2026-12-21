@@ -155,6 +155,28 @@ There is no suppression mechanism for sync failures — they must be fixed befor
 
 ---
 
+## Validation JSON artifact (Issue #1082)
+
+When `write_validation_json: true`, `run()` calls `writeValidationJson` after every check has finished and before the step outputs are published. The file goes to `validation_json_path` (default `validation.json`, relative to `GITHUB_WORKSPACE`), and the absolute path is published as the `validation_json_path` output. That output is `""` when the input is off.
+
+Before anything is written, the payload is checked against the documented `ValidationArtifact` shape (`getValidationArtifactSchemaErrors` in `src/outputs.ts`):
+
+| Field | Type |
+| --- | --- |
+| `schemaVersion`, `timestamp`, `address` | string |
+| `asset.code`, `asset.issuer` | string |
+| `readiness` | object |
+| `checks` | array |
+| `balances.xlm` | string |
+
+These failures stop the step with `write_validation_json failed: …`, so the run never reports success without the file:
+
+- an empty `validation_json_path`
+- a schema violation (`ValidationJsonSchemaError`, reason code `VALIDATION_JSON_SCHEMA_INVALID`, with path-aware messages)
+- a filesystem error, such as a path component that is a file or a permission problem
+
+The artifact never contains `github_token`, `github_app_token`, or auth headers.
+
 ## Output schema validation (Issue #969)
 
 `src/outputs.ts` validates every JSON-encoded output before any

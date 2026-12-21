@@ -51,11 +51,15 @@ import {
   resolveTraceSamplingRatio,
   listDeprecatedInputAliases,
   detectInputConflicts,
+  assertNoInputConflicts,
   INPUT_CONFLICT_MATRIX,
+  resolveGitHubAuthToken,
+  resolveMaintainerSkipInput,
   parseBatchMaxAddressesInput,
   parseNetworkInput,
   parseHomeDomainCheckModeInput,
 } from './inputs';
+import { loadCodeowners, isMaintainerActor } from './codeowners';
 import { negotiateLocale } from './i18n';
 import { configureTraceSampling } from './tracing';
 import { capSnoozeWindow } from './snooze';
@@ -77,6 +81,8 @@ import {
 
 import {
   setValidationOutputs,
+  writeValidationJson,
+  resolveValidationJsonPath,
   validateActionOutput,
   AssetTrustlineStatus,
   truncateJsonArray,
@@ -423,15 +429,30 @@ export async function run(): Promise<void> {
 
   // Issue #951: fail early on mutually exclusive inputs, before any network work.
   const conflictInputNames = [...new Set(INPUT_CONFLICT_MATRIX.flatMap((rule) => [...rule.inputs]))];
-  const inputConflicts = detectInputConflicts(
-    Object.fromEntries(conflictInputNames.map((name) => [name, core.getInput(name)])),
+  // Issue #1085: assertNoInputConflicts is the single fail-fast gate.
+  const rawConflictInputs = Object.fromEntries(
+    conflictInputNames.map((name) => [name, core.getInput(name)]),
   );
-  if (inputConflicts.length > 0) {
-    for (const conflict of inputConflicts) core.error(conflict.message);
-    core.setFailed(
-      `Conflicting inputs detected (${inputConflicts.length}). ` +
-        'See docs/INPUT_VALIDATION.md#mutually-exclusive-inputs.',
-    );
+  try {
+    assertNoInputConflicts(rawConflictInputs);
+  } catch (conflictErr) {
+    for (const conflict of detectInputConflicts(rawConflictInputs)) core.error(conflict.message);
+    core.setFailed(getErrorMessage(conflictErr));
+    return;
+  }
+
+  // Issue #1083: resolve the auth token via resolveGitHubAuthToken so a
+  // workflow may supply github_app_token alone; the app token wins when both
+  // are set. Both raw values are masked before anything can log them.
+  const rawGithubToken = core.getInput('github_token');
+  const rawGithubAppToken = core.getInput('github_app_token');
+  if (rawGithubToken.trim()) core.setSecret(rawGithubToken.trim());
+  if (rawGithubAppToken.trim()) core.setSecret(rawGithubAppToken.trim());
+  let githubToken: string;
+  try {
+    githubToken = resolveGitHubAuthToken({ githubToken: rawGithubToken, githubAppToken: rawGithubAppToken });
+  } catch (tokenErr) {
+    core.setFailed(getErrorMessage(tokenErr));
     return;
   }
 
@@ -455,6 +476,56 @@ export async function run(): Promise<void> {
     process.on('SIGTERM', () => jobController.abort());
   } catch {
     // Runner without signal handlers (e.g. non-Node test harness) — continue without them.
+  }
+
+  // Issue #1084: maintainer skip gate. Resolve skip_for_maintainers (and the
+  // deprecated skip_if_maintainer alias), then check the actor against
+  // CODEOWNERS plus maintainers_allowlist before any Horizon traffic.
+  const maintainerSkip = resolveMaintainerSkipInput(
+    core.getInput('skip_for_maintainers'),
+    core.getInput('skip_if_maintainer'),
+  );
+  if (maintainerSkip.conflict) {
+    core.warning(
+      'skip_for_maintainers and skip_if_maintainer disagree; using skip_for_maintainers ' +
+        `(${maintainerSkip.enabled}).`,
+    );
+  }
+  if (maintainerSkip.enabled) {
+    const actor = github.context.actor || '';
+    const maintainersAllowlist = (core.getInput('maintainers_allowlist') || '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    let codeowners = new Set<string>();
+    try {
+      codeowners = await loadCodeowners({
+        customPath: core.getInput('codeowners_path') || undefined,
+        githubToken,
+      });
+    } catch (codeownersErr) {
+      core.warning(
+        `Could not load CODEOWNERS for the maintainer skip gate (${getErrorMessage(codeownersErr)}); ` +
+          'only maintainers_allowlist is consulted.',
+      );
+    }
+    if (isMaintainerActor(actor, codeowners, maintainersAllowlist)) {
+      core.info(
+        `Skipping TrustBridge checks: actor "${actor}" is a maintainer and skip_for_maintainers is enabled ` +
+          `(source: ${maintainerSkip.source}).`,
+      );
+      // Catalogued semantics (schemas/reason-codes.json): a maintainer skip
+      // is a pass-through, so ready/account_funded/trustline_exists are true.
+      core.setOutput('ready', 'true');
+      core.setOutput('account_funded', 'true');
+      core.setOutput('trustline_exists', 'true');
+      core.setOutput('reason_code', 'MAINTAINER_SKIPPED');
+      validateActionOutput('checks_json', '[]');
+      core.setOutput('checks_json', '[]');
+      globalMetrics.recordJobOutcome('skipped');
+      await writeJobSummary(globalMetrics.buildJobSummary(globalHorizonHistogram));
+      return;
+    }
   }
 
   // Milestone gating (Issue #230): skip the run before any Horizon traffic
@@ -720,7 +791,6 @@ export async function run(): Promise<void> {
 
   // Create RateBudgetTracker if horizon_max_requests > 0
   const rateBudgetTracker = horizonMaxRequests > 0 ? new RateBudgetTracker(horizonMaxRequests) : undefined;
-  const githubToken = core.getInput('github_token', { required: true });
 
   // SEP-0007 wallet deep links (Issue #44)
   const sep0007DeepLinks = parseBooleanInput(core.getInput('sep0007_deep_links'), false);
@@ -1213,6 +1283,28 @@ export async function run(): Promise<void> {
     core.debug('GITHUB_STEP_SUMMARY is not set; the TrustBridge Job Summary will be skipped. See docs/GHES_COMPATIBILITY.md.');
   }
 
+  let validationJsonWrittenPath: string | undefined;
+  // Issue #1082: honour write_validation_json / validation_json_path.
+  if (parseBooleanInput(core.getInput('write_validation_json'), false)) {
+    const validationJsonPath = (core.getInput('validation_json_path') || '').trim() || 'validation.json';
+    try {
+      writeValidationJson({
+        result,
+        stellarAddress,
+        assetCode: normalizedAsset.assetCode,
+        assetIssuer: normalizedAsset.assetIssuer,
+        horizonUrl,
+        outputPath: validationJsonPath,
+      });
+      const writtenPath = resolveValidationJsonPath(validationJsonPath);
+      validationJsonWrittenPath = writtenPath;
+      core.info(`Wrote validation JSON to ${writtenPath}.`);
+    } catch (writeErr) {
+      core.setFailed(`write_validation_json failed: ${getErrorMessage(writeErr)}`);
+      return;
+    }
+  }
+
   const validatedAt = new Date().toISOString();
   setValidationOutputs(result, commentUrl, fullReportPath, {
     horizonUrl,
@@ -1227,6 +1319,7 @@ export async function run(): Promise<void> {
     checkRunId,
     checkRunConclusion,
     snoozeExpired,
+    validationJsonPath: validationJsonWrittenPath,
   });
 
   // Batch outputs last so the single-address defaults above never clobber

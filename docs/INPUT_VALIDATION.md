@@ -221,6 +221,8 @@ Issue #951. Some boolean inputs contradict each other. Before doing any network 
 | `fixture_mode` + `wait_until_funded` | A static fixture never changes, so polling until funded would never succeed. |
 | `fixture_mode` + `use_friendbot` | Fixture mode makes no network calls, so funding would not be reflected. |
 
+`run()` enforces the matrix by calling `assertNoInputConflicts` right after reading the inputs (Issue #1085). The step fails with `Conflicting inputs detected (<n>):` followed by one `- INPUT_CONFLICT: …` line per pair, and every conflict is also emitted as an error annotation. `__tests__/index-startup-gates.test.ts` covers this through `run()`.
+
 `INPUT_CONFLICT` is an error-message prefix, not a `reason_code` output, because the run fails before validation starts. To fix a conflict, disable one input in the pair. `__tests__/inputs-conflict-matrix.test.ts` checks that this table, the matrix, and `action.yml` stay in sync.
 
 ## Strict config mode: unknown keys (Issue #927)

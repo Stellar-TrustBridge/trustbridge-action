@@ -273,8 +273,10 @@ inputs:
       the trigger is itself a reply, since Discussions allow one reply
       level), and the sticky comment is tracked per thread; `discussion`
       events post a top-level comment (Issue #472). Omit or leave empty when running in a context where comment
-      posting is not required (outputs are still set).
-    required: true
+      posting is not required (outputs are still set). Optional when
+      github_app_token is supplied; at least one of the two must be set.
+      Both values are masked in logs. (Issue #1083)
+    required: false
   github_app_token:
     description: >-
       Optional pre-minted GitHub App installation token (e.g. from
@@ -983,6 +985,8 @@ outputs:
   # batch_summary_json) are validated against schemas in src/outputs.ts before
   # core.setOutput publishes them. Invalid values fail with path-aware errors
   # instead of breaking downstream fromJSON() callers. (Issue #969)
+  validation_json_path:
+    description: "Absolute path of the validation JSON written when write_validation_json is true; empty otherwise (Issue #1082)"
   # ── Legacy outputs (kept for backward compatibility) ──────────────────────
   trustline_exists:
     description: "Whether the account has a trustline for the configured asset. Always \"true\" or \"false\"; gate with == 'true' (Issue #919)"

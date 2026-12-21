@@ -55,6 +55,11 @@ export interface ActionOutputExtras {
      * `false`, publishing `snooze_expired` as `"false"` when absent.
      */
     snoozeExpired?: boolean;
+    /**
+     * Issue #1082 — absolute path of the validation JSON written when
+     * `write_validation_json` is true. Published as `""` when absent.
+     */
+    validationJsonPath?: string;
 }
 /** The only two values a boolean action output may ever carry. */
 export type BooleanOutputString = 'true' | 'false';
@@ -246,6 +251,7 @@ export interface ActionOutputs {
     badge_url: string;
     badge_etag: string;
     snooze_expired: string;
+    validation_json_path: string;
     timings_json: string;
     timing_input_parse_ms: string;
     timing_horizon_fetch_ms: string;
@@ -359,6 +365,18 @@ export interface WriteValidationJsonOptions {
  * Write a structured `validation.json` artifact for security review and
  * cross-run delta comparison. Never includes `github_token` or auth headers.
  */
+export declare class ValidationJsonSchemaError extends Error {
+    readonly violations: string[];
+    readonly reasonCode = "VALIDATION_JSON_SCHEMA_INVALID";
+    constructor(violations: string[]);
+}
+/**
+ * Check a validation artifact against the documented shape in
+ * docs/SCHEMA.md (Issue #1082). Returns a list of path-aware violations.
+ */
+export declare function getValidationArtifactSchemaErrors(value: unknown): string[];
+/** Resolve validation_json_path to the absolute path writeValidationJson writes to. */
+export declare function resolveValidationJsonPath(outputPath: string, workspaceRoot?: string): string;
 export declare function writeValidationJson(options: WriteValidationJsonOptions): ValidationArtifact;
 export interface AssigneeResult {
     ready: boolean;
