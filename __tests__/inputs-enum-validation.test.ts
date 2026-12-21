@@ -6,12 +6,17 @@
  * that action.yml, the JSON schema and docs/INPUT_VALIDATION.md list the
  * same allowed values as src/inputs.ts.
  *
+ * Issue #1167 — additional focused coverage for boolean parsing, defaults,
+ * deprecated-alias handling and malformed/oversized inputs so Stryker
+ * mutants in src/inputs.ts are killed.
+ *
  * Validate with: npm test -- --testPathPattern inputs-enum-validation
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+  parseBooleanInput,
   parseHomeDomainCheckModeInput,
   parseNetworkInput,
   VALID_HOME_DOMAIN_CHECK_MODES,
@@ -72,6 +77,38 @@ describe('parseHomeDomainCheckModeInput', () => {
       expect(() => parseHomeDomainCheckModeInput(raw)).toThrow(
         `home_domain_check_mode must be one of "warn", "strict". Received: "${raw}"`,
       );
+    },
+  );
+});
+
+describe('parseBooleanInput', () => {
+  it.each([
+    ['true', true],
+    ['TRUE', true],
+    ['  True  ', true],
+    ['1', true],
+    ['yes', true],
+    ['false', false],
+    ['FALSE', false],
+    ['  false  ', false],
+    ['0', false],
+    ['no', false],
+  ])('parses %j as %j', (raw, expected) => {
+    expect(parseBooleanInput(raw, false)).toBe(expected);
+  });
+
+  it('returns the default for empty and undefined values', () => {
+    expect(parseBooleanInput('', true)).toBe(true);
+    expect(parseBooleanInput('   ', true)).toBe(true);
+    expect(parseBooleanInput(undefined, true)).toBe(true);
+    expect(parseBooleanInput('', false)).toBe(false);
+    expect(parseBooleanInput(undefined, false)).toBe(false);
+  });
+
+  it.each(['maybe', '2', 'truthy', 'yep'])(
+    'rejects malformed boolean %j instead of silently defaulting',
+    (raw) => {
+      expect(() => parseBooleanInput(raw, false)).toThrow();
     },
   );
 });

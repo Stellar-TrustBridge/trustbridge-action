@@ -22,3 +22,5 @@
 | [DEPENDABOT.md](./DEPENDABOT.md) | Dependabot policy |
 | [LICENSE_REPORT.md](./LICENSE_REPORT.md) | Dependency licenses |
 | [examples/](./examples/) | Workflow and plugin examples |
+
+> Note: `docs/contract_readiness_checks.md` is not part of this repository; see [MAINTAINER_CHECKLIST.md](./MAINTAINER_CHECKLIST.md) for the current release verification steps.

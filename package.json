@@ -8,6 +8,9 @@
       "default": "./dist/index.js"
     }
   },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc --noEmit && ncc build src/index.ts -o dist --source-map --license licenses.txt",
     "typecheck": "tsc --noEmit",
@@ -23,6 +26,8 @@
     "test:map-paths": "jest __tests__/map-paths.test.ts",
     "map-paths:check": "node scripts/check-map-paths.js",
     "preview:comment": "tsx scripts/preview-comment.ts",
+    "mock:start": "docker compose -f mock/horizon/docker-compose.yml up -d --wait",
+    "mock:stop": "docker compose -f mock/horizon/docker-compose.yml down --remove-orphans",
     "prepare": "npm run build"
   },
   "repository": {
@@ -46,7 +51,7 @@
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
-    "@types/node": "^22.10.2",
+    "@types/node": "^24.19.5",
     "@types/node-fetch": "^2.6.12",
     "@typescript-eslint/eslint-plugin": "^8.18.0",
     "@typescript-eslint/parser": "^8.18.0",

@@ -30,6 +30,30 @@ describe('source-map path assertion', () => {
     expect(checkMapPaths(writeMap({ version: 3, sources: ['src/index.ts'], sourceRoot: '', file: '', mappings: '' }))).toBe(1);
   });
 
+  test('accepts webpack runtime virtual sources', () => {
+    expect(checkMapPaths(writeMap({
+      version: 3,
+      sources: ['src/index.ts', '../webpack/runtime/compat', '../webpack/startup'],
+      sourceRoot: '',
+      file: 'dist/index.js',
+      mappings: '',
+    }))).toBe(1);
+  });
+
+  test('rejects a real escaping path alongside runtime sources', () => {
+    expect(() => checkMapPaths(writeMap({
+      version: 3,
+      sources: ['src/index.ts', '../webpack/startup', '../outside.js'],
+      mappings: '',
+    }))).toThrow('test.js.map sources[2]');
+  });
+
+  test('rejects malformed source-map JSON', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'trustbridge-map-bad-'));
+    fs.writeFileSync(path.join(directory, 'test.js.map'), '{not json');
+    expect(() => checkMapPaths(directory)).toThrow('test.js.map: invalid JSON');
+  });
+
   test('requires valid source-map metadata and an application source', () => {
     expect(sourceMapErrors({ sources: ['src/index.ts'], mappings: '' }, 'test.js.map')).toContain('test.js.map: source map version must be 3');
     expect(sourceMapErrors({ version: 3, sources: ['vendor/index.ts'], mappings: '' }, 'test.js.map')).toContain('test.js.map: sources must point at src/');
