@@ -1,8 +1,9 @@
-// Stryker mutation testing configuration — scoped to src/validation.ts.
+// Stryker mutation testing configuration — scoped to src/validation.ts and src/inputs.ts.
 //
-// Mutation testing is bounded to validation.ts because it is a security
-// boundary (SSRF block-list + StrKey address gate). A surviving mutant in
-// validation.ts means a test does not catch a weakened security check.
+// Mutation testing is bounded to validation.ts (SSRF block-list + StrKey address
+// gate) and inputs.ts (boolean parsing, enum validation, defaults and
+// deprecated-alias handling). A surviving mutant in either file means a test
+// does not catch a weakened security check or a mis-parsed Action input.
 //
 // Run locally:  npm run mutation
 // CI job:       .github/workflows/ci.yml  mutation-ci  (pull_request only)
@@ -30,10 +31,18 @@ export default {
     enableFindRelatedTests: true,
   },
 
-  // ── Scope — validation.ts only ─────────────────────────────────────────
+  // ── Scope — validation.ts and inputs.ts ────────────────────────────────
   // Do NOT expand to all of src/ — mutation testing all files is very slow
   // and is out of scope for this issue.
-  mutate: ['src/validation.ts'],
+  //
+  // To run mutation testing on src/checks.ts locally without changing the
+  // default CI scope, override `mutate` on the command line:
+  //
+  //   npx stryker run --mutate src/checks.ts
+  //
+  // (or `npm run mutation -- --mutate src/checks.ts`). The override only
+  // affects that invocation; the default below stays validation.ts + inputs.ts.
+  mutate: ['src/validation.ts', 'src/inputs.ts'],
 
   // ── Timing ─────────────────────────────────────────────────────────────
   // 60 s per-mutant hard timeout; factor 2× for slow CI runners.
