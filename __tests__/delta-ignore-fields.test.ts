@@ -42,6 +42,38 @@ describe('computeValidationDelta ignore-list (Issue #926)', () => {
   it('still returns null on first run', () => {
     expect(computeValidationDelta(null, { checks: [{ label: 'A', passed: true }] })).toBeNull();
   });
+
+  it('treats a missing previous validation file as a first run', () => {
+    expect(computeValidationDelta(undefined, { checks: [{ label: 'A', passed: true }] })).toBeNull();
+  });
+
+  it('reports added and removed addresses', () => {
+    const delta = computeValidationDelta(
+      { checks: [{ label: 'A', passed: true }], addresses: ['GAAA', 'GBBB'] },
+      { checks: [{ label: 'A', passed: true }], addresses: ['GBBB', 'GCCC'] },
+    );
+    expect(delta?.addedAddresses).toEqual(['GCCC']);
+    expect(delta?.removedAddresses).toEqual(['GAAA']);
+  });
+
+  it('reports no address changes when the address set is identical', () => {
+    const delta = computeValidationDelta(
+      { checks: [{ label: 'A', passed: true }], addresses: ['GAAA'] },
+      { checks: [{ label: 'A', passed: true }], addresses: ['GAAA'] },
+    );
+    expect(delta?.addedAddresses).toBeUndefined();
+    expect(delta?.removedAddresses).toBeUndefined();
+  });
+
+  it('ignores caller-supplied fields on added/removed address comparison', () => {
+    const delta = computeValidationDelta(
+      { checks: [{ label: 'A', passed: true }], addresses: ['GAAA'] },
+      { checks: [{ label: 'A', passed: true }], addresses: ['GAAA'] },
+      { ignoreFields: ['addresses'] },
+    );
+    expect(delta?.addedAddresses).toBeUndefined();
+    expect(delta?.removedAddresses).toBeUndefined();
+  });
 });
 
 describe('parseDeltaIgnoreFields', () => {
@@ -51,5 +83,9 @@ describe('parseDeltaIgnoreFields', () => {
       invalid: ['request-id'],
     });
     expect(parseDeltaIgnoreFields(undefined)).toEqual({ fields: [], invalid: [] });
+  });
+
+  it('returns empty lists for blank input', () => {
+    expect(parseDeltaIgnoreFields('   ')).toEqual({ fields: [], invalid: [] });
   });
 });
