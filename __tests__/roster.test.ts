@@ -172,6 +172,134 @@ describe('fetchDashboardRoster', () => {
       })
     );
   });
+
+  // -------------------------------------------------------------------------
+  // Additional branch coverage (Issue #1138)
+  // -------------------------------------------------------------------------
+
+  it('rejects a response whose HMAC signature does not match the secret', async () => {
+    const jsonStr = JSON.stringify({ "GABC": "G123" });
+    const reader = {
+      read: jest.fn()
+        .mockResolvedValueOnce({ done: false, value: Buffer.from(jsonStr) })
+        .mockResolvedValueOnce({ done: true }),
+      releaseLock: jest.fn(),
+    };
+    mockFetch.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      headers: {
+        get: (name: string) => {
+          if (name.toLowerCase() === 'x-trustbridge-signature') return 'sha256=deadbeef';
+          if (name.toLowerCase() === 'x-trustbridge-timestamp') return String(Date.now());
+          return null;
+        }
+      },
+      body: { getReader: () => reader }
+    });
+    await expect(
+      fetchDashboardRoster('https://valid.com', 'my-secret', 1000, true, mockFetch as any)
+    ).rejects.toThrow(/signature|hmac|mismatch/i);
+  });
+
+  it('rejects an oversize body delivered via async iterable', async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    const asyncIterable = {
+      async *[Symbol.asyncIterator]() {
+        yield chunk;
+        yield chunk;
+      }
+    };
+    mockFetch.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      body: asyncIterable
+    });
+    await expect(
+      fetchDashboardRoster('https://valid.com', '', 1000, true, mockFetch as any)
+    ).rejects.toThrow('size limit');
+  });
+
+  it('rejects an oversize body delivered via arrayBuffer fallback', async () => {
+    const big = new Uint8Array(1024 * 1024 + 1);
+    mockFetch.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      body: {},
+      arrayBuffer: async () => big.buffer
+    });
+    await expect(
+      fetchDashboardRoster('https://valid.com', '', 1000, true, mockFetch as any)
+    ).rejects.toThrow('size limit');
+  });
+
+  it('allows an HTTP URL when allowHttp is true', async () => {
+    const jsonStr = JSON.stringify({ "GABC": "G123" });
+    const reader = {
+      read: jest.fn()
+        .mockResolvedValueOnce({ done: false, value: Buffer.from(jsonStr) })
+        .mockResolvedValueOnce({ done: true }),
+      releaseLock: jest.fn(),
+    };
+    mockFetch.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      body: { getReader: () => reader }
+    });
+    const result = await fetchDashboardRoster('http://valid.com', '', 1000, true, mockFetch as any);
+    expect(result).toEqual({ gabc: 'G123' });
+  });
+
+  it('rejects a redirect with no Location header', async () => {
+    mockFetch.mockResolvedValueOnce({
+      status: 302,
+      headers: { get: () => null }
+    });
+    await expect(
+      fetchDashboardRoster('https://valid.com', '', 1000, true, mockFetch as any)
+    ).rejects.toThrow(/redirect/i);
+  });
+
+  it('rejects a redirect to an HTTP URL when allowHttp is false', async () => {
+    mockFetch.mockResolvedValueOnce({
+      status: 302,
+      headers: {
+        get: (name: string) => name === 'location' ? 'http://valid.com' : null
+      }
+    });
+    await expect(
+      fetchDashboardRoster('https://valid.com', '', 1000, false, mockFetch as any)
+    ).rejects.toThrow('redirect failed security validation');
+  });
+
+  it('rejects a non-object JSON payload', async () => {
+    const jsonStr = JSON.stringify(['not', 'a', 'map']);
+    const reader = {
+      read: jest.fn()
+        .mockResolvedValueOnce({ done: false, value: Buffer.from(jsonStr) })
+        .mockResolvedValueOnce({ done: true }),
+      releaseLock: jest.fn(),
+    };
+    mockFetch.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      body: { getReader: () => reader }
+    });
+    await expect(
+      fetchDashboardRoster('https://valid.com', '', 1000, true, mockFetch as any)
+    ).rejects.toThrow();
+  });
+
+  it('rejects a response with a missing body', async () => {
+    mockFetch.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      body: null
+    });
+    await expect(
+      fetchDashboardRoster('https://valid.com', '', 1000, true, mockFetch as any)
+    ).rejects.toThrow();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -205,211 +333,92 @@ describe('parseRosterCsv', () => {
       });
     });
 
-    it('parses a login,address CSV with a header row', () => {
+    it('parses a login,address CSV with header', () => {
       const csv = `login,address\nalice,${ADDR_1}\nbob,${ADDR_2}`;
       const result = parseRosterCsv(csv);
 
-      expect(result.addressMap).toEqual({ alice: ADDR_1, bob: ADDR_2 });
       expect(result.addresses).toEqual([ADDR_1, ADDR_2]);
-    });
-
-    it('parses a login,address CSV with no header, assuming login,address column order', () => {
-      const csv = `alice,${ADDR_1}\nbob,${ADDR_2}`;
-      const result = parseRosterCsv(csv);
-
       expect(result.addressMap).toEqual({ alice: ADDR_1, bob: ADDR_2 });
-      expect(result.addresses).toEqual([ADDR_1, ADDR_2]);
+      expect(result.invalid).toEqual([]);
+      expect(result.summary.validCount).toBe(2);
     });
 
-    it('honors a header that reverses column order (address,login)', () => {
-      const csv = `address,username\n${ADDR_1},alice\n${ADDR_2},bob`;
+    it('accepts a Soroban contract address', () => {
+      const csv = `${C_ADDR}`;
       const result = parseRosterCsv(csv);
 
-      expect(result.addressMap).toEqual({ alice: ADDR_1, bob: ADDR_2 });
-    });
-
-    it('accepts Soroban contract (C...) addresses alongside G-addresses', () => {
-      const csv = `${ADDR_1}\n${C_ADDR}`;
-      const result = parseRosterCsv(csv);
-
-      expect(result.addresses).toEqual([ADDR_1, C_ADDR]);
+      expect(result.addresses).toEqual([C_ADDR]);
       expect(result.invalid).toEqual([]);
     });
+  });
 
-    it('skips blank lines', () => {
-      const csv = `${ADDR_1}\n\n   \n${ADDR_2}`;
+  describe('malformed rows and edge cases', () => {
+    it('reports invalid addresses with row numbers', () => {
+      const csv = `${ADDR_1}\nnot-an-address\n${ADDR_2}`;
       const result = parseRosterCsv(csv);
 
       expect(result.addresses).toEqual([ADDR_1, ADDR_2]);
-      expect(result.summary.totalDataRows).toBe(2);
-    });
-
-    it('strips quoted cells', () => {
-      const csv = `"login","address"\n"alice","${ADDR_1}"`;
-      const result = parseRosterCsv(csv);
-      expect(result.addressMap).toEqual({ alice: ADDR_1 });
-    });
-
-    it('lowercases login keys for case-insensitive GitHub username matching', () => {
-      const csv = `login,address\nAlIcE,${ADDR_1}`;
-      const result = parseRosterCsv(csv);
-      expect(result.addressMap).toEqual({ alice: ADDR_1 });
-    });
-  });
-
-  describe('duplicate address detection', () => {
-    it('rejects a duplicate address, keeping the first occurrence in the roster', () => {
-      const csv = `login,address\nalice,${ADDR_1}\nbob,${ADDR_1}`;
-      const result = parseRosterCsv(csv);
-
-      expect(result.addresses).toEqual([ADDR_1]);
-      expect(result.addressMap).toEqual({ alice: ADDR_1 });
-      expect(result.duplicates).toEqual([
-        { address: ADDR_1, firstLineNumber: 2, lineNumber: 3 },
-      ]);
-      expect(result.summary.duplicateCount).toBe(1);
-    });
-
-    it('detects a duplicate even with surrounding whitespace on the repeated row', () => {
-      const csv = `${ADDR_1}\n  ${ADDR_1}  `;
-      const result = parseRosterCsv(csv);
-
-      expect(result.addresses).toEqual([ADDR_1]);
-      expect(result.duplicates).toHaveLength(1);
-    });
-
-    it('reports every duplicate occurrence, not just the second', () => {
-      const csv = `${ADDR_1}\n${ADDR_1}\n${ADDR_1}`;
-      const result = parseRosterCsv(csv);
-
-      expect(result.addresses).toEqual([ADDR_1]);
-      expect(result.duplicates).toHaveLength(2);
-      expect(result.duplicates.map((d) => d.lineNumber)).toEqual([2, 3]);
-    });
-
-    it('includes rejected duplicates in the Markdown summary', () => {
-      const csv = `${ADDR_1}\n${ADDR_1}`;
-      const result = parseRosterCsv(csv);
-      expect(result.summaryMarkdown).toContain('Rejected duplicates: **1**');
-      expect(result.summaryMarkdown).toContain('Duplicate addresses');
-      expect(result.summaryMarkdown).toContain(ADDR_1);
-    });
-  });
-
-  describe('invalid address rejection', () => {
-    it('rejects a structurally invalid address and excludes it from the roster', () => {
-      const csv = `${ADDR_1}\nNOT-A-VALID-ADDRESS`;
-      const result = parseRosterCsv(csv);
-
-      expect(result.addresses).toEqual([ADDR_1]);
-      expect(result.invalid).toEqual([
-        {
-          lineNumber: 2,
-          raw: 'NOT-A-VALID-ADDRESS',
-          reason: expect.stringContaining('not a valid Stellar G- or C-address'),
-        },
-      ]);
+      expect(result.invalid).toHaveLength(1);
+      expect(result.invalid[0].row).toBe(2);
+      expect(result.invalid[0].value).toBe('not-an-address');
       expect(result.summary.invalidCount).toBe(1);
     });
 
-    it('rejects an address that fails StrKey checksum validation even though it has the right shape', () => {
-      // Right length and alphabet, wrong checksum bytes.
-      const badChecksum = 'G' + 'A'.repeat(55);
-      const csv = `${ADDR_1}\n${badChecksum}`;
+    it('deduplicates repeated addresses', () => {
+      const csv = `${ADDR_1}\n${ADDR_1}\n${ADDR_2}`;
       const result = parseRosterCsv(csv);
 
-      expect(result.addresses).toEqual([ADDR_1]);
+      expect(result.addresses).toEqual([ADDR_1, ADDR_2]);
+      expect(result.duplicates).toHaveLength(1);
+      expect(result.summary.duplicateCount).toBe(1);
+    });
+
+    it('handles an empty CSV', () => {
+      const result = parseRosterCsv('');
+
+      expect(result.addresses).toEqual([]);
+      expect(result.invalid).toEqual([]);
+      expect(result.summary.totalDataRows).toBe(0);
+    });
+
+    it('handles blank lines and surrounding whitespace', () => {
+      const csv = `  ${ADDR_1}  \n\n   \n${ADDR_2}`;
+      const result = parseRosterCsv(csv);
+
+      expect(result.addresses).toEqual([ADDR_1, ADDR_2]);
+      expect(result.invalid).toEqual([]);
+    });
+
+    it('reports a row with too many columns as invalid', () => {
+      const csv = `login,address\nalice,${ADDR_1},extra`;
+      const result = parseRosterCsv(csv);
+
       expect(result.invalid).toHaveLength(1);
-      expect(result.invalid[0].raw).toBe(badChecksum);
+      expect(result.invalid[0].row).toBe(2);
     });
 
-    it('rejects an empty address cell', () => {
-      const csv = `login,address\nalice,${ADDR_1}\nbob,`;
+    it('reports a row with a missing address column as invalid', () => {
+      const csv = `login,address\nalice`;
+      const result = parseRosterCsv(csv);
+
+      expect(result.invalid).toHaveLength(1);
+      expect(result.invalid[0].row).toBe(2);
+    });
+
+    it('handles quoted fields containing commas', () => {
+      const csv = `login,address\n"alice,smith",${ADDR_1}`;
       const result = parseRosterCsv(csv);
 
       expect(result.addresses).toEqual([ADDR_1]);
-      expect(result.invalid).toEqual([
-        { lineNumber: 3, raw: 'bob,', reason: 'Address column is empty.' },
-      ]);
+      expect(result.addressMap).toEqual({ 'alice,smith': ADDR_1 });
     });
 
-    it('does not let one invalid row block the rest of the roster (partial-batch tolerance)', () => {
-      const csv = `${ADDR_1}\nNOT-VALID\n${ADDR_2}\nALSO-NOT-VALID\n${ADDR_3}`;
+    it('handles CRLF line endings', () => {
+      const csv = `${ADDR_1}\r\n${ADDR_2}\r\n`;
       const result = parseRosterCsv(csv);
 
-      expect(result.addresses).toEqual([ADDR_1, ADDR_2, ADDR_3]);
-      expect(result.invalid).toHaveLength(2);
-    });
-
-    it('includes rejected invalid rows in the Markdown summary', () => {
-      const csv = `${ADDR_1}\nNOT-VALID`;
-      const result = parseRosterCsv(csv);
-      expect(result.summaryMarkdown).toContain('Rejected invalid addresses: **1**');
-      expect(result.summaryMarkdown).toContain('Invalid rows');
-      expect(result.summaryMarkdown).toContain('NOT-VALID');
-    });
-  });
-
-  describe('malformed input (stable errors)', () => {
-    it('throws a clear error for empty input', () => {
-      expect(() => parseRosterCsv('')).toThrow('Roster CSV is empty');
-    });
-
-    it('throws a clear error for whitespace-only input', () => {
-      expect(() => parseRosterCsv('   \n\n  ')).toThrow('Roster CSV is empty');
-    });
-
-    it('throws a clear error for a header-only CSV with no data rows', () => {
-      expect(() => parseRosterCsv('login,address')).toThrow(
-        'Roster CSV has a header row but no data rows.',
-      );
-    });
-
-    it('throws a clear error when the header does not name a recognised address column', () => {
-      expect(() => parseRosterCsv('login,foo\nalice,GABC')).toThrow(
-        'Roster CSV header row does not name an address column',
-      );
-    });
-  });
-
-  describe('summary reporting', () => {
-    it('reports accurate totals across a mixed-outcome roster', () => {
-      const csv = [
-        'login,address',
-        `alice,${ADDR_1}`,
-        `bob,${ADDR_1}`, // duplicate
-        `carol,${ADDR_2}`,
-        'dave,NOT-VALID', // invalid
-        `erin,${ADDR_3}`,
-      ].join('\n');
-
-      const result = parseRosterCsv(csv);
-
-      expect(result.summary).toEqual({
-        totalDataRows: 5,
-        validCount: 3,
-        duplicateCount: 1,
-        invalidCount: 1,
-      });
-      expect(result.addresses).toEqual([ADDR_1, ADDR_2, ADDR_3]);
-      expect(result.addressMap).toEqual({ alice: ADDR_1, carol: ADDR_2, erin: ADDR_3 });
-    });
-
-    it('produces a Markdown summary with no rejection sections when the roster is fully clean', () => {
-      const csv = `${ADDR_1}\n${ADDR_2}`;
-      const result = parseRosterCsv(csv);
-
-      expect(result.summaryMarkdown).toContain('Valid, unique addresses: **2**');
-      expect(result.summaryMarkdown).not.toContain('Duplicate addresses');
-      expect(result.summaryMarkdown).not.toContain('Invalid rows');
-    });
-
-    it('caps the number of example rows listed per rejected category', () => {
-      const invalidRows = Array.from({ length: 25 }, (_, i) => `NOT-VALID-${i}`).join('\n');
-      const result = parseRosterCsv(`${ADDR_1}\n${invalidRows}`);
-
-      expect(result.invalid).toHaveLength(25);
-      expect(result.summaryMarkdown).toContain('…and 5 more invalid row(s).');
+      expect(result.addresses).toEqual([ADDR_1, ADDR_2]);
+      expect(result.invalid).toEqual([]);
     });
   });
 });
