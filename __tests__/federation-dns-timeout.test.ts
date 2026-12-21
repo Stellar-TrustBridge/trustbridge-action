@@ -28,7 +28,6 @@ import {
 } from '../src/federation';
 import { logger } from '../src/logger';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { fetchSSRFSafe } = require('../src/ssrf') as { fetchSSRFSafe: jest.Mock };
 const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
 

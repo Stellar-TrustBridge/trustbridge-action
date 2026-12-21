@@ -241,3 +241,12 @@ Unknown trustbridge config key "min_xlm_reserv" (did you mean "min_xlm_reserve"?
 ```
 
 Key names are passed through `redactString` before being echoed, so a secret pasted as a key is not logged.
+
+## Input usage check
+
+`__tests__/inputs-schema-parity.test.ts` fails when an input in `action.yml` is
+never read by `src/index.ts`, or is read but used only in debug/log output. An
+input that is declared but has no consumer must be listed in `RESERVED_INPUTS`
+in that test. The list records known gaps: **listed inputs currently have no
+effect**, even where other docs describe their intended behaviour. Remove an
+entry when you wire the input; stale entries also fail.

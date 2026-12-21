@@ -94,6 +94,8 @@ Collecting wallets via a GitHub Issue Form instead of a hardcoded address? See [
 | `debug_mode` | No | `false` | Enable extra action logs for troubleshooting |
 | `horizon_timeout_ms` | No | `15000` | Horizon request timeout in milliseconds |
 | `sticky_comment` | No | `true` | Update TrustBridge's previous issue comment instead of posting a new one each run |
+| `dashboard_webhook_url` | No | _(empty)_ | **Reserved — not wired.** HTTPS URL, alias for `webhook_url`. Setting it currently sends nothing. See [Reserved inputs](docs/USAGE.md#reserved-inputs). |
+| `use_plugin_runner` | No | `false` | **Reserved — not wired.** `true`/`false`; intended to select the plugin-based check pipeline. Currently has no effect. See [Reserved inputs](docs/USAGE.md#reserved-inputs). |
 | `onboarding_checklist` | No | `true` | Include an onboarding checklist (fund → trustline → verify balance) with live checkboxes in the issue comment |
 | `wait_until_funded` | No | `false` | Poll Horizon until the account is funded instead of failing on the first 404 |
 | `wait_until_funded_timeout_ms` | No | `120000` | Max time to poll for funding, in milliseconds (0-600000) |
@@ -710,17 +712,12 @@ npm run build          # compile TypeScript → dist/
 
 | Version | Status | Notes |
 |---------|--------|-------|
-| **Node 20 LTS** | ✅ Tested & supported | Matches `runs.using: node20` in `action.yml` |
-| **Node 22 LTS** | ✅ Tested & supported | Verified in CI matrix; compatible with all production code paths |
+| **Node 24 LTS** | ✅ Tested & supported | Matches `runs.using: node24` in `action.yml` and `engines` in `package.json` |
+| Node 22 and older | ❌ Not supported | Node 20 is end-of-life; CI no longer runs on these versions |
 
-CI runs `build-and-test` in parallel on both versions (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
-
-> **Why does `action.yml` still say `runs.using: node20`?**
-> GitHub Actions only accepts `node20` (and `node16`) as stable runtime labels
-> today — `node22` is not yet a supported value. When GitHub ships an official
-> `node22` label, TrustBridge will bump `runs.using` in a dedicated release.
-> Until then, the action runs under the Node 20 binary supplied by GitHub-hosted
-> runners, which is well within the supported range of every dependency used.
+Consumers do not install Node themselves: the runner supplies it. Self-hosted
+runners must be **v2.327.1 or later** to run `node24` actions; GitHub-hosted
+runners already are.
 
 ### Comment Golden Snapshots & Coverage Gates
 
@@ -810,3 +807,9 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-1157 -->
 - #1157: Raise branch coverage of webhook.ts from 87.69% to at least 85%
+
+<!-- handsoff-issue-1099 -->
+- #1099: Add tests for getSorobanContractFixture and fetchSorobanNetworkPassphrase
+
+<!-- handsoff-issue-1100 -->
+- #1100: Add tests for buildSnoozeSuppressionLogContext
