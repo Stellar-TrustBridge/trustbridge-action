@@ -15,6 +15,8 @@ import {
   horizonFailureResult,
   parseMinXlmReserve,
   runAccountChecks,
+  convertMuxedToGAddress,
+  isValidMuxedAddress,
   runMultiAssetChecks,
   unfundedAccountResult,
   validateStellarAddress,
@@ -42,7 +44,13 @@ import { loadPluginsFromAllowlist } from './pluginLoader';
 import { applyExternalPlugins } from './pluginRunner';
 import { CORE_PLUGIN_IDS } from './corePlugins';
 import { formatCommentBody, postIssueComment, upsertIssueComment, writeFullReport, COMMENT_SIZE_LIMIT_BYTES } from './comment';
-import { normalizeAssetConfig, parseAssetsJson, dedupeAssets } from './assets';
+import {
+  normalizeAssetConfig,
+  parseAssetsJson,
+  dedupeAssets,
+  evaluateAssetReasonCodes,
+  type AssetReasonEvaluation,
+} from './assets';
 import {
   parseBatchAddresses,
   runBatchValidation,
@@ -56,6 +64,7 @@ import { updateProjectV2Status } from './projects';
 import {
   getErrorMessage,
   getRunnerLanguage,
+  parseAssigneeAddressMap,
   parseBooleanInput,
   parseNumberInput,
   resolveReadyLabelInputs,
@@ -102,6 +111,10 @@ import { validateContractAddress, clearSpans, getSpans } from './validation';
 import { readTrustbridgeConfig } from './configReader';
 import { RateBudgetTracker, RateBudgetExhaustedError } from './resilience';
 import { runStellarTomlCheck, DEFAULT_STELLAR_TOML_CACHE_TTL_MS, MAX_STELLAR_TOML_CACHE_TTL_MS } from './toml';
+
+import { assigneeLoginFromPayload, fetchDashboardRoster, resolveAssigneeAddress } from './roster';
+import { isFederationAddress, resolveFederationAddress, type FederationResolution } from './federation';
+import { resolveWebhookConfig, sendWebhookNotification } from './webhook';
 
 export type PostingMode = 'post' | 'dry-run' | 'off';
 export const VALID_POSTING_MODES: PostingMode[] = ['post', 'dry-run', 'off'];
@@ -556,7 +569,8 @@ export async function run(): Promise<void> {
     core.getInput('asset_issuer') ||
     'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
   const minXlmReserveRaw = core.getInput('min_xlm_reserve') || '1.5';
-  const stellarAddress = core.getInput('stellar_address_input').trim();
+  // Reassigned below once the roster / federation sources are resolved.
+  let stellarAddress = core.getInput('stellar_address_input').trim();
   const failOnMissing = parseBooleanInput(core.getInput('fail_on_missing'), true);
   const debugMode = parseBooleanInput(core.getInput('debug_mode'), false);
   const horizonTimeoutMs = parseNumberInput(core.getInput('horizon_timeout_ms'), 15000, {
@@ -645,6 +659,22 @@ export async function run(): Promise<void> {
   // SEP-0001 home domain check (Issue #708). See docs/SEP0001_HOME_DOMAIN.md.
   const homeDomainCheckEnabled = parseBooleanInput(core.getInput('home_domain_check_enabled'), false);
   const expectedHomeDomain = (core.getInput('expected_home_domain') || '').trim() || undefined;
+
+  // Webhook notification (Issue #1075): validate up front so a typo fails fast.
+  const webhookSecret = core.getInput('webhook_secret') || '';
+  const webhookSecretPrevious = core.getInput('webhook_secret_previous') || '';
+  if (webhookSecret) core.setSecret(webhookSecret);
+  if (webhookSecretPrevious) core.setSecret(webhookSecretPrevious);
+  const webhookConfig = resolveWebhookConfig({
+    url: core.getInput('webhook_url') || '',
+    secret: webhookSecret,
+    secretPrevious: webhookSecretPrevious,
+    timeoutMs: parseNumberInput(core.getInput('webhook_timeout_ms'), 5000, { min: 1 }),
+    authMode: core.getInput('webhook_auth_mode') || '',
+    oidcAudience: core.getInput('webhook_oidc_audience') || '',
+  });
+  let webhookAssets: AssetReasonEvaluation[] | undefined;
+
   const sarifOutputPath = (core.getInput('sarif_output_path') || '').trim();
   // Optional redacted diagnostics bundle for artifact upload (Issue #965).
   const diagnosticsZipPath = (core.getInput('diagnostics_zip_path') || '').trim();
@@ -830,6 +860,68 @@ export async function run(): Promise<void> {
     });
   }
 
+  // Address sources (Issue #1076): dashboard roster > assignee_address_map >
+  // stellar_address_input. A configured roster that cannot be fetched fails
+  // the run rather than silently validating a lower-precedence address.
+  const assigneeMapRaw = core.getInput('assignee_address_map') || '';
+  const dashboardRosterUrl = (core.getInput('dashboard_roster_url') || '').trim();
+  const dashboardRosterSecret = core.getInput('dashboard_roster_secret') || '';
+  if (dashboardRosterSecret) core.setSecret(dashboardRosterSecret);
+  const assigneeMap = assigneeMapRaw.trim()
+    ? parseAssigneeAddressMap(assigneeMapRaw, { workspaceRoot: process.env.GITHUB_WORKSPACE || undefined })
+    : undefined;
+  const dashboardRoster = dashboardRosterUrl
+    ? await fetchDashboardRoster(
+        dashboardRosterUrl,
+        dashboardRosterSecret,
+        parseNumberInput(core.getInput('dashboard_roster_timeout_ms'), 5000, { min: 1000, max: 60000 }),
+        parseBooleanInput(core.getInput('dashboard_roster_allow_http'), false),
+      )
+    : undefined;
+  const addressResolution = resolveAssigneeAddress({
+    dashboardRoster,
+    assigneeMap,
+    directInput: stellarAddress,
+    assigneeLogin: assigneeLoginFromPayload(github.context.payload),
+  });
+  stellarAddress = addressResolution.address;
+  if (dashboardRoster || assigneeMap) {
+    core.info(`Stellar address resolved from ${addressResolution.source}.`);
+    if (addressResolution.source === 'workflow_input') {
+      core.warning('The assignee was not found in the configured roster/map; using stellar_address_input instead.');
+    }
+  }
+  const { conflictReport } = addressResolution;
+  if (conflictReport.hasConflicts) {
+    core.warning(
+      `Stellar address sources disagree (${conflictReport.conflicts[0].sources.map((s) => s.source).join(', ')}); ` +
+        `using ${addressResolution.source}. See the conflict_report output.`,
+    );
+  }
+
+  // Federation (Issue #1077): opt-in; resolves user*domain before validation.
+  let federation: FederationResolution | undefined;
+  if (isFederationAddress(stellarAddress)) {
+    if (!parseBooleanInput(core.getInput('federation_resolution_enabled'), false)) {
+      throw new Error(
+        `"${stellarAddress}" is a federation address, but federation_resolution_enabled is false. ` +
+          'Set it to true, or supply a G-address.',
+      );
+    }
+    const resolved = await resolveFederationAddress(stellarAddress);
+    if (!resolved) {
+      throw new Error(
+        `Federation address "${stellarAddress}" could not be resolved. ` +
+          'See the preceding federation warning for the error code, or supply a G-address.',
+      );
+    }
+    federation = resolved;
+    stellarAddress = resolved.gAddress;
+    if (resolved.memoRequired) {
+      core.warning('The federation server requires a memo for this address; see the federation_memo_type and federation_memo outputs.');
+    }
+  }
+
   validateStellarAddress(stellarAddress);
   const minXlmReserve = parseMinXlmReserve(minXlmReserveRaw);
 
@@ -949,6 +1041,14 @@ export async function run(): Promise<void> {
       : undefined;
     pluginAccount = account;
     result = runAccountChecks(account, checkConfig, issuerAccount);
+    if (webhookConfig) {
+      webhookAssets = evaluateAssetReasonCodes(
+        account,
+        normalizedAsset,
+        extraAssets,
+        Boolean(checkConfig.clawbackStrictMode),
+      );
+    }
 
     // Issue #709 — optional stellar.toml fetch layered on top of the on-chain
     // home_domain check. When stellar_toml_fetch_enabled is false the
@@ -1062,6 +1162,14 @@ export async function run(): Promise<void> {
               : undefined;
             pluginAccount = fundedAccount;
             result = runAccountChecks(fundedAccount, checkConfig, issuerAccount);
+            if (webhookConfig) {
+              webhookAssets = evaluateAssetReasonCodes(
+                fundedAccount,
+                normalizedAsset,
+                extraAssets,
+                Boolean(checkConfig.clawbackStrictMode),
+              );
+            }
           } catch (refetchErr) {
             if (refetchErr instanceof HorizonPinMismatchError) throw refetchErr;
             logger.warn('Failed to re-fetch account after Friendbot funding', {
@@ -1306,6 +1414,8 @@ export async function run(): Promise<void> {
     checkRunId,
     checkRunConclusion,
     snoozeExpired,
+    conflictReport: conflictReport.hasConflicts ? conflictReport : undefined,
+    federation,
   });
 
   // Batch outputs last so the single-address defaults above never clobber
@@ -1501,6 +1611,24 @@ export async function run(): Promise<void> {
       blocked: ledgerFreshness.blocksValid === true,
     },
   });
+
+  // Webhook (Issue #1075). Delivery errors only warn; an OIDC mint failure
+  // fails the step inside sendWebhookNotification.
+  if (webhookConfig && postingMode === 'dry-run') {
+    core.info('posting_mode is "dry-run" — skipping webhook notification.');
+  } else if (webhookConfig) {
+    const { owner, repo } = github.context.repo;
+    await sendWebhookNotification(
+      result,
+      // The payload contract only allows G/C addresses.
+      isValidMuxedAddress(stellarAddress) ? convertMuxedToGAddress(stellarAddress) : stellarAddress,
+      { ...webhookConfig, signal: jobController.signal },
+      `${owner}/${repo}`,
+      issueNumberInput ?? github.context.payload.issue?.number ?? github.context.payload.pull_request?.number ?? null,
+      webhookAssets,
+      snoozeExpired,
+    );
+  }
 
   if (result.valid) {
     core.info('All TrustBridge checks passed.');

@@ -254,6 +254,10 @@ with:
 ```
 When configured, TrustBridge issues an HTTP GET request to `dashboard_roster_url`. When `dashboard_roster_secret` is set, requests include `X-TrustBridge-Timestamp` and `X-TrustBridge-Signature: sha256=<hex_hmac>` headers. The API must return a JSON dictionary mapping logins to addresses (e.g. `{"alice": "G...", "bob": "G..."}`).
 
+Roster entries override `assignee_address_map`, which overrides `stellar_address_input`. The assignee login comes from the event (`payload.assignee`, else the first issue/PR assignee). When sources disagree, the run logs a warning and sets `has_conflicts: 'true'` with a masked `conflict_report`.
+
+If the roster cannot be fetched (timeout, non-2xx, invalid JSON, over 1 MB, blocked URL), the run **fails** before any Horizon request. It never falls back to a lower-precedence address. The timeout is clamped to 1000–60000 ms.
+
 **Security Tradeoffs:** `dashboard_roster_url` enforces HTTPS by default and protects against SSRF (Server-Side Request Forgery) by blocking loopback and private IP addresses. Setting `dashboard_roster_allow_http: 'true'` disables the HTTPS enforcement for the dashboard URL, which may expose the roster fetching traffic (and any signature headers) to interception. This should only be used for local testing or mock endpoints.
 
 ### Soroban Contract Roster (Issue #318)
@@ -893,7 +897,28 @@ with:
   github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-When `federation_resolution_enabled` is `false` (the default), `stellar_address_input` must already be a plain G-address. No network request is made for federation.
+When `federation_resolution_enabled` is `false` (the default), `stellar_address_input` must already be a plain G-address. No network request is made for federation, and a `user*domain` address fails with a message naming this input.
+
+When enabled, the address is resolved before validation and these outputs are set (all empty when no lookup ran):
+
+| Output | Meaning |
+|---|---|
+| `federation_resolved_address` | The resolved address that was validated. |
+| `federation_memo_type` | `text`, `id` or `hash` when a memo is required. |
+| `federation_memo` | The memo value to attach to payments. |
+
+A failed lookup fails the run before any Horizon request; the preceding log warning carries the error code (for example `TOML_NXDOMAIN` or `MEMO_REQUIRED`).
+
+### Timeout bounds
+
+`resolveFederationAddress` applies separate DNS and HTTP timeouts to each lookup. There is no action input for them; library callers can pass `dnsTimeoutMs` and `httpTimeoutMs`.
+
+| Option | Default | Minimum | Maximum |
+|---|---|---|---|
+| `dnsTimeoutMs` | 5000 ms | 1 ms | 60000 ms |
+| `httpTimeoutMs` | 10000 ms | 1 ms | 60000 ms |
+
+Out-of-range or non-numeric values are **not** clamped to the nearest bound: they fall back to the default and log an `INVALID_TIMEOUT` warning. Fractional values are rounded down. An omitted value uses the default without a warning.
 
 ### When a memo is mandatory
 
@@ -2178,7 +2203,7 @@ TrustBridge resolves the Stellar G-address to validate using the following prece
 | Priority    | Source                        | When used                                                                                        | Conflict handling                                                                            |
 | ----------- | ----------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | 1 (highest) | **Soroban contract registry** | `soroban_rpc_url` + `contract_id` are set and `get_address(username)` returns a non-empty result | Wins over assignee map and direct input; contract lookup failure falls through to priority 2 |
-| 2           | **Assignee address map**      | `assignee_address_map` is set and the current assignee login matches an entry                    | Wins over direct input; missing assignee is a hard error                                     |
+| 2           | **Dashboard roster, then assignee address map** | `dashboard_roster_url` / `assignee_address_map` is set and the current assignee login matches an entry | The roster wins over the map, and both win over direct input. With no match, direct input is used with a warning; without direct input it is a hard error |
 | 3 (lowest)  | **Direct input**              | `stellar_address_input` is set                                                                   | Used when neither contract nor map produces an address                                       |
 
 ### When multiple sources are configured
@@ -3518,7 +3543,7 @@ Other inputs with no consumer are tracked in
 
 ## Dashboard webhook receiver contract (Issue #326)
 
-TrustBridge POSTs a signed JSON notification to `webhook_url` after every validation run. This section is the **action-side contract freeze** — everything described here is guaranteed by the code in `src/webhook.ts` and is covered by the golden fixture at `__tests__/fixtures/webhook-payload.json`.
+TrustBridge POSTs a signed JSON notification to `webhook_url` after every validation run, except with `posting_mode: dry-run`. The URL must be public `https://`; an invalid URL or `webhook_auth_mode` fails the run before validation. Network errors and timeouts only log a warning; any HTTP response, including 4xx/5xx, is logged as delivered with its status code. This section is the **action-side contract freeze** — everything described here is guaranteed by the code in `src/webhook.ts` and is covered by the golden fixture at `__tests__/fixtures/webhook-payload.json`.
 
 ### Enabling webhooks
 
@@ -4577,7 +4602,7 @@ Legacy aliases such as `skip_if_maintainer`, `ready_pass_label`, `ready_label_pa
 
 ### Dry-run side-effect boundary
 
-`posting_mode: dry-run` computes the same Horizon checks, summaries, outputs, and failure decision as enforce mode, but performs no GitHub mutations. It skips issue comments, check runs, wallet/ready labels, assignee removal, and Projects v2 status updates. Use it for rehearsal workflows and fork pull requests.
+`posting_mode: dry-run` computes the same Horizon checks, summaries, outputs, and failure decision as enforce mode, but performs no GitHub mutations. It skips issue comments, check runs, wallet/ready labels, assignee removal, and Projects v2 status updates. It also skips the `webhook_url` notification. Use it for rehearsal workflows and fork pull requests.
 
 ### Horizon Retry-After behavior
 

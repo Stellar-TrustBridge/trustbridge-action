@@ -51,8 +51,8 @@ inputs:
   stellar_address_input:
     description: >-
       Stellar destination address (G-address or Soroban contract C-address)
-      to validate. Required unless assignee_address_map is set, in which case
-      the address is resolved from the map using the GitHub assignee login.
+      to validate. Required unless assignee_address_map or dashboard_roster_url
+      is set, in which case the address is resolved from the map using the GitHub assignee login.
       C-address destinations are checked via Soroban RPC and skip Horizon
       account/trustline balance checks.
     required: false
@@ -813,7 +813,8 @@ inputs:
     description: >-
       Enable optional federation (user*domain) address resolution. When true,
       addresses in "user*domain" format are resolved via HTTPS stellar.toml
-      federation protocol. Default false. (Issue #257)
+      federation protocol and published as federation_resolved_address.
+      Default false. (Issue #257)
     required: false
     default: 'false'
 
@@ -828,7 +829,8 @@ inputs:
   dashboard_roster_url:
     description: >-
       Optional dashboard API URL to fetch the assignee roster via HTTP GET.
-      When configured, this overrides the local assignee_address_map.
+      When configured, its entries override the local assignee_address_map. A
+      failed fetch fails the run.
     required: false
     default: ''
 
@@ -1133,6 +1135,12 @@ outputs:
       Outcome of the optional diagnostics bundle: written, unchanged, disabled,
       invalid_path, invalid_max_bytes, too_large, or write_failed. See
       docs/TROUBLESHOOTING.md#diagnostics-bundle.
+  federation_resolved_address:
+    description: 'G-address a user*domain federation address resolved to, empty when no federation lookup ran'
+  federation_memo_type:
+    description: 'Memo type (text, id or hash) required by the federation server, empty when no memo is required'
+  federation_memo:
+    description: 'Memo value that must be attached to payments when federation_memo_type is set, empty otherwise'
 
 runs:
   using: "node24"
