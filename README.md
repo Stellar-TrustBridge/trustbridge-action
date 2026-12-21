@@ -810,3 +810,9 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-1157 -->
 - #1157: Raise branch coverage of webhook.ts from 87.69% to at least 85%
+
+<!-- handsoff-issue-1099 -->
+- #1099: Add tests for getSorobanContractFixture and fetchSorobanNetworkPassphrase
+
+<!-- handsoff-issue-1100 -->
+- #1100: Add tests for buildSnoozeSuppressionLogContext
