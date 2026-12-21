@@ -40,6 +40,7 @@ import type {
   ValidationResult,
 } from './checks';
 import { loadSarifJsonSchema, validateAgainstJsonSchema } from './sarifSchema';
+import { redactStellarAddress, redactString } from './logger';
 
 export const SARIF_SCHEMA =
   'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json';
@@ -695,6 +696,10 @@ export function unauthorizedTrustlineSarifSeverity(
 
 /**
  * Build a single SARIF result from a TrustBridge check.
+ *
+ * SARIF files are uploaded to code scanning, so the account address is
+ * redacted in the location description and any Stellar address embedded in
+ * the check detail is masked in the message text (Issue #1097).
  */
 export function checkToSarifResult(
   check: CheckResultItem,
@@ -711,7 +716,7 @@ export function checkToSarifResult(
     ruleId,
     level,
     message: {
-      text: check.detail,
+      text: redactString(check.detail),
     },
     locations: [
       {
@@ -719,7 +724,7 @@ export function checkToSarifResult(
           artifactLocation: {
             uri: horizonUrl,
             description: {
-              text: `Stellar Horizon endpoint for account ${stellarAddress}`,
+              text: `Stellar Horizon endpoint for account ${redactStellarAddress(stellarAddress)}`,
             },
           },
         },
