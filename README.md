@@ -813,3 +813,6 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-1100 -->
 - #1100: Add tests for buildSnoozeSuppressionLogContext
+
+<!-- handsoff-issue-1164 -->
+- #1164: Add a dedicated test file for reasonCodes.ts helpers
