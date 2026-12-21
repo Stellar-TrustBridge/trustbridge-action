@@ -72,11 +72,11 @@ const ALLOWLISTED_PACKAGES = new Set([
  * Read package.json `license` field from a resolved package path.
  * Returns the SPDX string or 'UNKNOWN' when not determinable.
  */
-function readLicenseFromPackage(pkgName, pkgVersion) {
+function readLicenseFromPackage(pkgName, pkgVersion, cwd = process.cwd()) {
   try {
     // Walk node_modules to find the package.json
     const candidates = [
-      path.join(process.cwd(), 'node_modules', pkgName, 'package.json'),
+      path.join(cwd, 'node_modules', pkgName, 'package.json'),
     ];
     // scoped packages
     for (const candidate of candidates) {
@@ -102,7 +102,7 @@ function readLicenseFromPackage(pkgName, pkgVersion) {
  * Recursively collect all packages from the npm list JSON tree.
  * Returns an array of { name, version, license }.
  */
-function collectPackages(depsObj, seen = new Set()) {
+function collectPackages(depsObj, seen = new Set(), cwd = process.cwd()) {
   const results = [];
   if (!depsObj || typeof depsObj !== 'object') return results;
 
@@ -112,12 +112,12 @@ function collectPackages(depsObj, seen = new Set()) {
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const license = readLicenseFromPackage(name, version);
+    const license = readLicenseFromPackage(name, version, cwd);
     results.push({ name, version, license });
 
     // Recurse into nested deps
     if (info.dependencies) {
-      results.push(...collectPackages(info.dependencies, seen));
+      results.push(...collectPackages(info.dependencies, seen, cwd));
     }
   }
   return results;
@@ -135,6 +135,38 @@ function extractLicenseTokens(licenseStr) {
     .split(/\s+(?:AND|OR|WITH)\s+|[()]/gi)
     .map((t) => t.trim())
     .filter(Boolean);
+}
+
+/**
+ * Evaluate a list of collected packages against the license policy.
+ * Returns { violations, unknowns } without performing any I/O or exiting.
+ */
+function evaluatePackages(packages) {
+  const violations = [];
+  const unknowns = [];
+
+  for (const pkg of packages) {
+    const key = `${pkg.name}@${pkg.version}`;
+    const keyNoVersion = pkg.name;
+
+    if (ALLOWLISTED_PACKAGES.has(key) || ALLOWLISTED_PACKAGES.has(keyNoVersion)) {
+      console.log(`  ⚠️  ALLOWLISTED  ${key}  (${pkg.license})`);
+      continue;
+    }
+
+    if (pkg.license === 'UNKNOWN') {
+      unknowns.push(pkg);
+      continue;
+    }
+
+    const tokens = extractLicenseTokens(pkg.license);
+    const denied = tokens.filter((t) => DENIED_LICENSES.has(t));
+    if (denied.length > 0) {
+      violations.push({ ...pkg, denied });
+    }
+  }
+
+  return { violations, unknowns };
 }
 
 // ---------------------------------------------------------------------------
@@ -169,30 +201,7 @@ function main() {
   }
 
   const packages = collectPackages(tree.dependencies || {});
-
-  const violations = [];
-  const unknowns = [];
-
-  for (const pkg of packages) {
-    const key = `${pkg.name}@${pkg.version}`;
-    const keyNoVersion = pkg.name;
-
-    if (ALLOWLISTED_PACKAGES.has(key) || ALLOWLISTED_PACKAGES.has(keyNoVersion)) {
-      console.log(`  ⚠️  ALLOWLISTED  ${key}  (${pkg.license})`);
-      continue;
-    }
-
-    if (pkg.license === 'UNKNOWN') {
-      unknowns.push(pkg);
-      continue;
-    }
-
-    const tokens = extractLicenseTokens(pkg.license);
-    const denied = tokens.filter((t) => DENIED_LICENSES.has(t));
-    if (denied.length > 0) {
-      violations.push({ ...pkg, denied });
-    }
-  }
+  const { violations, unknowns } = evaluatePackages(packages);
 
   // Summary
   console.log(`  Scanned ${packages.length} production package(s).\n`);
@@ -223,4 +232,16 @@ function main() {
   process.exit(1);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  DENIED_LICENSES,
+  ALLOWLISTED_PACKAGES,
+  readLicenseFromPackage,
+  collectPackages,
+  extractLicenseTokens,
+  evaluatePackages,
+  main,
+};

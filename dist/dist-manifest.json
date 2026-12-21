@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-20T23:56:02.375Z",
+  "generated_at": "2026-12-21T00:08:56.506Z",
   "files": {
     "dist/index.js": {
-      "sha256": "f178799f26a0671c820869a76fe97cd4d8396e0a57e5bd33145a0898efd44be8"
+      "sha256": "a3f8dfeda553bf8fd8793a2f175fb964009029c6554449cc45725e46007d3787"
     }
   }
 }

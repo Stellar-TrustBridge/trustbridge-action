@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
-import { AssigneeAddressMap } from './inputs';
+import { AssigneeAddressMap, resolveAddressFromAssigneeMap } from './inputs';
+import { buildConflictReport, type ConflictReport, type ConflictSource } from './outputs';
 import { validateSsrfSafeUrl } from './validation';
 import { isValidStellarAddress } from './checks';
 
@@ -420,6 +421,63 @@ function buildRosterCsvSummaryMarkdown(
   }
 
   return lines.join('\n');
+}
+
+export interface AssigneeAddressSources {
+  /** Roster from `dashboard_roster_url`; `undefined` when not configured. */
+  dashboardRoster?: AssigneeAddressMap;
+  /** Parsed `assignee_address_map`; `undefined` when not configured. */
+  assigneeMap?: AssigneeAddressMap;
+  /** Raw `stellar_address_input`. */
+  directInput: string;
+  assigneeLogin?: string;
+}
+
+export interface AssigneeAddressResolution {
+  address: string;
+  source: 'dashboard_roster' | 'assignee_map' | 'workflow_input';
+  /** Masked report (first4…last4) of sources that disagree. */
+  conflictReport: ConflictReport;
+}
+
+/** Assignee login from the event: the assigned user, else the first issue/PR assignee. */
+export function assigneeLoginFromPayload(payload: unknown): string | undefined {
+  type Assignee = { login?: string } | null;
+  type Subject = { assignee?: Assignee; assignees?: Assignee[] } | null;
+  const p = (payload ?? {}) as { assignee?: Assignee; issue?: Subject; pull_request?: Subject };
+  const subject = p.issue ?? p.pull_request;
+  return p.assignee?.login || subject?.assignee?.login || subject?.assignees?.[0]?.login || undefined;
+}
+
+/**
+ * Pick the address to validate (Issue #1076). Precedence:
+ * dashboard roster > `assignee_address_map` > `stellar_address_input`.
+ *
+ * When the assignee is in neither map, the direct input is used if present;
+ * otherwise this throws the `resolveAddressFromAssigneeMap` error.
+ */
+export function resolveAssigneeAddress(sources: AssigneeAddressSources): AssigneeAddressResolution {
+  const login = (sources.assigneeLogin ?? '').trim().toLowerCase();
+  const lookup = (map?: AssigneeAddressMap): string =>
+    map && login && Object.prototype.hasOwnProperty.call(map, login) ? map[login].trim() : '';
+
+  // Highest precedence first; buildConflictReport treats entry 0 as the winner.
+  const candidates = [
+    { source: 'dashboard_roster' as const, value: lookup(sources.dashboardRoster) },
+    { source: 'assignee_map' as const, value: lookup(sources.assigneeMap) },
+    { source: 'workflow_input' as const, value: sources.directInput.trim() },
+  ].filter((c) => c.value !== '');
+
+  const conflictReport = buildConflictReport(
+    { stellar_address: candidates as ConflictSource[] },
+    { privacyMode: true },
+  );
+  const winner = candidates[0];
+  if (winner) return { address: winner.value, source: winner.source, conflictReport };
+
+  const mapsConfigured = sources.dashboardRoster !== undefined || sources.assigneeMap !== undefined;
+  const address = mapsConfigured ? resolveAddressFromAssigneeMap({}, sources.assigneeLogin) : '';
+  return { address, source: 'workflow_input', conflictReport };
 }
 
 export async function fetchDashboardRoster(
