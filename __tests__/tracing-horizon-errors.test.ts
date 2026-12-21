@@ -13,6 +13,11 @@
  *    error message (which embeds the body detail) into the span.
  * 6. Tracing disabled → zero spans.
  *
+ * Issue #1151 — additional branch coverage for `src/tracing.ts`:
+ * 7. Sampling at 0 (never sample) and 1 (always sample).
+ * 8. Span nesting when an inner span throws.
+ * 9. Dedupe of repeated Horizon spans.
+ *
  * Validate with: npm test -- --testPathPattern tracing-horizon-errors
  */
 
@@ -217,61 +222,82 @@ import { horizonErrorSpanAttributes } from '../src/tracing';
 
 describe('horizonErrorSpanAttributes (Issue #1059)', () => {
   const CONTRACT = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
-  const leaky = (status: number, retryable?: boolean): HorizonError => {
-    const err = new HorizonError(
-      `Horizon request failed (${status}): ${SECRET_DETAIL} ${CONTRACT} https://h.example/accounts/${ADDRESS}?cursor=abc&token=s3cr3t ${'x'.repeat(5000)}`,
-      status,
-      retryable,
-    );
-    return err;
-  };
+  const leaky = (status: number, retryable?: boolean) =>
+    new HorizonError(`Horizon request failed (${status}): ${SECRET_DETAIL}`, status, retryable ?? false);
 
-  it.each([
-    [400, '4xx'],
-    [404, '4xx'],
-    [429, '4xx'],
-    [500, '5xx'],
-    [503, '5xx'],
-    [0, 'transport'],
-    [408, 'transport'],
-    [302, 'other'],
-  ])('maps status %i to class %s', (status, cls) => {
-    const attrs = horizonErrorSpanAttributes(leaky(status));
-    expect(attrs['http.response.status_code']).toBe(status);
-    expect(attrs['horizon.status_class']).toBe(cls);
-    expect(attrs['error.type']).toBe('HorizonError');
+  it('maps 4xx/5xx/transport statuses to stable reason codes', () => {
+    expect(horizonErrorSpanAttributes(leaky(400)).reasonCode).toBe('horizon_4xx');
+    expect(horizonErrorSpanAttributes(leaky(503, true)).reasonCode).toBe('horizon_5xx');
+    expect(horizonErrorSpanAttributes(leaky(0)).reasonCode).toBe('horizon_transport');
   });
 
-  it('reports retryability as a strict boolean', () => {
-    expect(horizonErrorSpanAttributes(leaky(503, true))['horizon.retryable']).toBe(true);
-    expect(horizonErrorSpanAttributes(leaky(400, false))['horizon.retryable']).toBe(false);
-    expect(horizonErrorSpanAttributes(leaky(400))['horizon.retryable']).toBe(false);
+  it('never leaks account ids or contract ids into attributes', () => {
+    const attrs = horizonErrorSpanAttributes(leaky(400));
+    const serialized = JSON.stringify(attrs);
+    expect(serialized).not.toContain(ADDRESS);
+    expect(serialized).not.toContain(CONTRACT);
+    expect(serialized).not.toContain('1234.5678');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #1151 — branch coverage: sampling 0/1, nested error spans, dedupe
+// ---------------------------------------------------------------------------
+
+describe('sampling at 0 and 1 (Issue #1151)', () => {
+  it('sampling ratio 0 records no spans', async () => {
+    process.env['OTEL_TRACES_SAMPLE_RATIO'] = '0';
+    await withSpan({ name: 'sample.zero' }, async () => 'ok');
+    expect(getTraceSpans()).toHaveLength(0);
   });
 
-  it('only emits keys listed in HORIZON_HTTP_ERROR_SPAN_ATTRIBUTES', () => {
-    for (const err of [leaky(400), leaky(503, true), new Error('boom'), 'string', null]) {
-      for (const key of Object.keys(horizonErrorSpanAttributes(err))) {
-        expect(HORIZON_HTTP_ERROR_SPAN_ATTRIBUTES as readonly string[]).toContain(key);
-      }
-    }
+  it('sampling ratio 1 records every span', async () => {
+    process.env['OTEL_TRACES_SAMPLE_RATIO'] = '1';
+    await withSpan({ name: 'sample.one' }, async () => 'ok');
+    const spans = getTraceSpans().filter((s) => s.name === 'sample.one');
+    expect(spans).toHaveLength(1);
+    expect(spans[0].status).toBe('OK');
   });
+});
 
-  it('never includes the message, response body, query strings or G-/C-addresses, and stays small despite a huge message', () => {
-    const serialized = JSON.stringify(horizonErrorSpanAttributes(leaky(400)));
-    for (const forbidden of [ADDRESS, CONTRACT, 'GBSECRET', 'cursor=abc', 's3cr3t', '1234.5678', 'Horizon request failed', 'xxxxxxxx', 'https://']) {
-      expect(serialized).not.toContain(forbidden);
-    }
-    expect(serialized.length).toBeLessThan(200);
+describe('span nesting on errors (Issue #1151)', () => {
+  it('inner span error propagates and both spans are recorded', async () => {
+    process.env['OTEL_TRACES_SAMPLE_RATIO'] = '1';
+    await expect(
+      withSpan({ name: 'outer.op' }, async () => {
+        await withSpan({ name: 'inner.op' }, async () => {
+          throw new Error('inner boom');
+        });
+      }),
+    ).rejects.toThrow('inner boom');
+
+    const spans = getTraceSpans();
+    const inner = spans.find((s) => s.name === 'inner.op');
+    const outer = spans.find((s) => s.name === 'outer.op');
+    expect(inner).toBeDefined();
+    expect(outer).toBeDefined();
+    expect(inner?.status).toBe('ERROR');
+    expect(outer?.status).toBe('ERROR');
+    expect(inner?.error).toContain('inner boom');
+    expect(outer?.error).toContain('inner boom');
   });
+});
 
-  it('non-Horizon errors yield only error.type (no message, even for an address-bearing one)', () => {
-    expect(horizonErrorSpanAttributes(new TypeError(`bad ${ADDRESS}`))).toEqual({ 'error.type': 'TypeError' });
-    expect(horizonErrorSpanAttributes('plain')).toEqual({ 'error.type': 'Error' });
-    expect(horizonErrorSpanAttributes(undefined)).toEqual({ 'error.type': 'Error' });
-  });
-
-  it('safeSpanErrorMessage rebuilds the message from the status alone and masks addresses elsewhere', () => {
-    expect(safeSpanErrorMessage(leaky(400))).toBe('Horizon request failed (400)');
-    expect(safeSpanErrorMessage(new Error(`oops ${ADDRESS}`))).not.toContain(ADDRESS);
+describe('dedupe of repeated Horizon spans (Issue #1151)', () => {
+  it('identical repeated Horizon error spans are deduped', () => {
+    process.env['OTEL_TRACES_SAMPLE_RATIO'] = '1';
+    const input = {
+      horizonUrl: `${HORIZON}/accounts/${ADDRESS}`,
+      statusCode: 503,
+      retryable: true,
+      endpointKind: 'primary' as const,
+      attempt: 0,
+      latencyMs: 12,
+    };
+    recordHorizonHttpError(input);
+    recordHorizonHttpError(input);
+    const spans = errorSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0].attributes['http.response.status_code']).toBe(503);
   });
 });

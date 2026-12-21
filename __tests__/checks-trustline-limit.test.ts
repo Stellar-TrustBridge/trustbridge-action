@@ -14,6 +14,9 @@ import { parseTrustlineLimit } from '../src/checks';
 
 // The Horizon maximum trustline limit is int64_max / STROOPS_PER_UNIT.
 const MAX_LIMIT_STRING = '922337203685.4775807';
+// Express the exact decimal as a string and derive the JS float via Number()
+// so the literal itself does not trip no-loss-of-precision.
+const MAX_LIMIT_NUMBER = Number(MAX_LIMIT_STRING);
 
 describe('parseTrustlineLimit: valid inputs', () => {
   it('parses the default Horizon maximum limit (922337203685.4775807)', () => {
@@ -23,7 +26,7 @@ describe('parseTrustlineLimit: valid inputs', () => {
     expect(result).toBeGreaterThan(0);
     // Document the actual parsed value so a future BigInt migration notices the gap.
     // JS float: 922337203685.4775 ≠ exact decimal 922337203685.4775807.
-    expect(result).toBeCloseTo(922337203685.4775807, 0);
+    expect(result).toBeCloseTo(MAX_LIMIT_NUMBER, 0);
   });
 
   it('JS number precision loss on max-int64 limit is explicitly documented', () => {
@@ -31,7 +34,7 @@ describe('parseTrustlineLimit: valid inputs', () => {
     // at most ~15–17 significant digits. 922337203685.4775807 has 19 significant
     // digits, so the last ~2 digits are lost.
     const parsed = parseTrustlineLimit(MAX_LIMIT_STRING);
-    const exact = 922337203685.4775807;
+    const exact = MAX_LIMIT_NUMBER;
     // Both sides round to the same float — precision is lost but consistently.
     expect(parsed).toBe(exact);
     // Confirm the string round-trip differs: the exact decimal cannot be recovered.

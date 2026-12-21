@@ -72,7 +72,7 @@ src/**            @backend-team        # 2 — overrides rule 1 for src/
 src/payments      @payments-team       # 3 — overrides rule 2 for src/payments/
 ```
 
-For the file `src/payments/invoice.ts` all three patterns match, but rule 3 wins because it
+For the file `src/payments/route.ts` all three patterns match, but rule 3 wins because it
 appears last. For `src/horizon.ts` only rules 1 and 2 match — rule 2 wins.
 
 ### Conflict scenarios
@@ -92,7 +92,7 @@ When TrustBridge runs coverage analysis, each touched file reports which pattern
 won and which owners it resolved to:
 
 ```
-src/payments/invoice.ts → matched pattern `src/payments` → owners: @payments-team
+src/payments/route.ts → matched pattern `src/payments` → owners: @payments-team
 scripts/build.sh → no CODEOWNERS rule matched
 ```
 
@@ -145,18 +145,6 @@ Preflight warnings name at most 10 uncovered paths followed by `(+N more)`.
 ### Checklist before a Wave opens
 
 - [ ] Review CODEOWNERS for conflicting patterns using the precedence table above.
-- [ ] Confirm the last matching rule for each protected path resolves to the
-      intended reviewer(s).
-- [ ] Run `checkCodeownersCoverageWithDetail` on the set of files modified by
-      the Wave PR and verify every file is covered.
-- [ ] Check that no two rules assign ownership of the same path to different
-      teams when that was not intentional.
-
-## Label gate and comment safety (Issues #867–#868)
-
-- [ ] Confirm `gate_skipped` is checked before any forwarded validation output.
-- [ ] Treat a missing gate label as an intentional short-circuit: no Horizon call and no `fail_on_missing` failure.
-- [ ] Use `force_validation: true` only for an explicit maintainer rerun; record why the override was needed.
-- [ ] Give the token comment update permission and verify sticky comments carry a TrustBridge marker.
-- [ ] Do not rely on marker-like prose or a human-authored comment being edited in place.
-- [ ] Treat skip-comment posting as best effort; a permission failure must not convert a gate skip into a validation failure.
+- [ ] Confirm the last matching rule for each protected path resolves to the intended owner.
+- [ ] Verify generated paths (`dist/`, `coverage/`) are ignored so preflight stays focused.
+- [ ] Run the preflight on a sample PR and confirm the matched-pattern citations look correct.

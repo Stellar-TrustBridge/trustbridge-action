@@ -322,7 +322,8 @@ export declare function homeDomainRemediation(check: HomeDomainCheckResult, conf
  * - `lagSeconds`      — measured lag, or null when unavailable
  * - `latestLedger`    — latest ledger sequence, or null
  * - `message`         — human-readable detail line (safe for Markdown comment)
- * - `blocksValid`     — true when `ledgerFreshnessFailOnStale=true` AND status='stale'
+ * - `blocksValid`     — true when `ledgerFreshnessFailOnStale=true` AND the node is not provably
+ *                       fresh (status 'stale' or 'unknown'; unknown fails closed)
  */
 export interface LedgerFreshnessCheckResult {
     fresh?: boolean;

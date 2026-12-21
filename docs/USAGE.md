@@ -3493,6 +3493,29 @@ if (!result.allowed) {
 
 ---
 
+## Reserved inputs
+
+These inputs are declared in `action.yml` but `src/index.ts` does not read them
+yet. Setting them is harmless, and has **no effect**: do not rely on them.
+
+| Input | Default | Accepted values | Wiring status |
+|-------|---------|-----------------|---------------|
+| `dashboard_webhook_url` | `''` (empty) | Empty, or an HTTPS URL | Not wired. Intended as a backwards-compatible alias for `webhook_url`; no notification is sent and the value is not validated. |
+| `use_plugin_runner` | `"false"` | `"true"` or `"false"` | Not wired. Intended to run checks through `src/pluginRunner.ts`; every run uses `runAccountChecks`, whatever the value. |
+
+```yaml
+- uses: Stellar-TrustBridge/trustbridge-action@v1
+  with:
+    stellar_address_input: ${{ vars.STELLAR_ADDRESS }}
+    github_token: ${{ secrets.GITHUB_TOKEN }}
+    dashboard_webhook_url: 'https://dashboard.example.com/api/webhooks/trustbridge-action' # no effect yet
+    use_plugin_runner: 'false' # 'true' has no effect yet
+```
+
+Other inputs with no consumer are tracked in
+[INPUT_VALIDATION.md](INPUT_VALIDATION.md#input-usage-check). See also
+[PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md#enabling-the-plugin-runner).
+
 ## Dashboard webhook receiver contract (Issue #326)
 
 TrustBridge POSTs a signed JSON notification to `webhook_url` after every validation run. This section is the **action-side contract freeze** — everything described here is guaranteed by the code in `src/webhook.ts` and is covered by the golden fixture at `__tests__/fixtures/webhook-payload.json`.
@@ -3763,8 +3786,8 @@ examples: [SCHEMA.md — Webhook payload versioning policy](SCHEMA.md#webhook-pa
 ### End-to-end dry-run verification
 
 The repository's [`dry-run.yml`](../.github/workflows/dry-run.yml) workflow runs
-the action against the deterministic WireMock Horizon server in a Node 20/22
-matrix. Each job also starts a local mock receiver that verifies the signature
+the action against the deterministic WireMock Horizon server on Node 24.
+Each job also starts a local mock receiver that verifies the signature
 over the raw request body with a timing-safe comparison and rejects payloads
 whose `schema_version` is not `"1"`. The workflow uses `posting_mode: dry-run`
 and never calls a live dashboard or sends the test secret to logs.
