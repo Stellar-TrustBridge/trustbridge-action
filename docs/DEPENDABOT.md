@@ -37,7 +37,7 @@ Dependabot is configured to update NPM dependencies. Maintainers should enforce 
   security updates are not buried in a large grouped PR.
 - Grouped `actions-patches` PRs still change runtime code and **require a `dist/` rebuild**.
 - `github-actions` PRs only move SHA pins and need no rebuild; see
-  [DEPENDABOT-addition.md](DEPENDABOT-addition.md).
+  [GitHub Actions SHA Pinning](#github-actions-sha-pinning) below.
 
 `__tests__/dependabot-docs.test.ts` fails if this table drifts from `.github/dependabot.yml`.
 
