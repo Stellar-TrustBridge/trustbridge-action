@@ -1,4 +1,5 @@
 import { AssigneeAddressMap } from './inputs';
+import { type ConflictReport } from './outputs';
 export interface RosterFilterOptions {
     /** Exact addresses or bounded globs using `*` and `?`. */
     allowlist?: string[];
@@ -103,4 +104,29 @@ export declare function isCsvFormulaCell(cell: string): boolean;
  *         has a header row that does not name a recognised address column.
  */
 export declare function parseRosterCsv(csvText: string): RosterCsvImportResult;
+export interface AssigneeAddressSources {
+    /** Roster from `dashboard_roster_url`; `undefined` when not configured. */
+    dashboardRoster?: AssigneeAddressMap;
+    /** Parsed `assignee_address_map`; `undefined` when not configured. */
+    assigneeMap?: AssigneeAddressMap;
+    /** Raw `stellar_address_input`. */
+    directInput: string;
+    assigneeLogin?: string;
+}
+export interface AssigneeAddressResolution {
+    address: string;
+    source: 'dashboard_roster' | 'assignee_map' | 'workflow_input';
+    /** Masked report (first4…last4) of sources that disagree. */
+    conflictReport: ConflictReport;
+}
+/** Assignee login from the event: the assigned user, else the first issue/PR assignee. */
+export declare function assigneeLoginFromPayload(payload: unknown): string | undefined;
+/**
+ * Pick the address to validate (Issue #1076). Precedence:
+ * dashboard roster > `assignee_address_map` > `stellar_address_input`.
+ *
+ * When the assignee is in neither map, the direct input is used if present;
+ * otherwise this throws the `resolveAddressFromAssigneeMap` error.
+ */
+export declare function resolveAssigneeAddress(sources: AssigneeAddressSources): AssigneeAddressResolution;
 export declare function fetchDashboardRoster(url: string, secret: string, timeoutMs: number, allowHttp?: boolean, fetchFn?: typeof fetch): Promise<AssigneeAddressMap>;

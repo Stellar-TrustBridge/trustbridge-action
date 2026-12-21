@@ -30,6 +30,11 @@ import type { SSRFDnsLookup } from './ssrf';
 export declare const FEDERATION_DNS_TIMEOUT_MS = 5000;
 /** Default HTTP request timeout for each federation fetch (10 seconds). */
 export declare const FEDERATION_HTTP_TIMEOUT_MS = 10000;
+/**
+ * Lower bound accepted for either federation timeout knob (1 ms). Sub-millisecond
+ * values would floor to `0` and make every lookup time out immediately.
+ */
+export declare const FEDERATION_MIN_TIMEOUT_MS = 1;
 /** Upper bound accepted for either federation timeout knob (60 seconds). */
 export declare const FEDERATION_MAX_TIMEOUT_MS = 60000;
 /**
@@ -38,8 +43,8 @@ export declare const FEDERATION_MAX_TIMEOUT_MS = 60000;
 export interface FederationResolveOptions {
     /**
      * DNS/resolve timeout in milliseconds for each host lookup.
-     * Default {@link FEDERATION_DNS_TIMEOUT_MS}. Must be a positive finite
-     * number no greater than {@link FEDERATION_MAX_TIMEOUT_MS}; anything else
+     * Default {@link FEDERATION_DNS_TIMEOUT_MS}. Must be a finite
+     * number from {@link FEDERATION_MIN_TIMEOUT_MS} to {@link FEDERATION_MAX_TIMEOUT_MS}; anything else
      * falls back to the default with a warning.
      */
     dnsTimeoutMs?: number;
@@ -57,7 +62,7 @@ export interface FederationResolveOptions {
 }
 /**
  * Normalize one federation timeout knob. Non-numeric, non-finite,
- * non-positive, or over-the-cap values fall back to `fallback` and log a
+ * below-minimum, or over-the-cap values fall back to `fallback` and log a
  * warning so a malformed value never silently disables the timeout.
  */
 export declare function normalizeFederationTimeout(value: unknown, fallback: number, name: 'dnsTimeoutMs' | 'httpTimeoutMs'): number;
@@ -261,7 +266,9 @@ export declare function validateMemo(memoType: unknown, memo: unknown): {
     reason: string;
 };
 /**
- * Parses the [[FEDERATION_SERVER]] forward_url from stellar.toml content.
+ * Parses the federation server URL from stellar.toml content: the standard
+ * top-level `FEDERATION_SERVER` key (SEP-0001), or a `[[FEDERATION_SERVER]]`
+ * table with `forward_url`.
  *
  * @param tomlContent Raw stellar.toml text
  * @returns The federation server descriptor or null if not found

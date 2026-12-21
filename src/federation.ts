@@ -46,6 +46,12 @@ export const FEDERATION_DNS_TIMEOUT_MS = 5_000;
 /** Default HTTP request timeout for each federation fetch (10 seconds). */
 export const FEDERATION_HTTP_TIMEOUT_MS = 10_000;
 
+/**
+ * Lower bound accepted for either federation timeout knob (1 ms). Sub-millisecond
+ * values would floor to `0` and make every lookup time out immediately.
+ */
+export const FEDERATION_MIN_TIMEOUT_MS = 1;
+
 /** Upper bound accepted for either federation timeout knob (60 seconds). */
 export const FEDERATION_MAX_TIMEOUT_MS = 60_000;
 
@@ -55,8 +61,8 @@ export const FEDERATION_MAX_TIMEOUT_MS = 60_000;
 export interface FederationResolveOptions {
   /**
    * DNS/resolve timeout in milliseconds for each host lookup.
-   * Default {@link FEDERATION_DNS_TIMEOUT_MS}. Must be a positive finite
-   * number no greater than {@link FEDERATION_MAX_TIMEOUT_MS}; anything else
+   * Default {@link FEDERATION_DNS_TIMEOUT_MS}. Must be a finite
+   * number from {@link FEDERATION_MIN_TIMEOUT_MS} to {@link FEDERATION_MAX_TIMEOUT_MS}; anything else
    * falls back to the default with a warning.
    */
   dnsTimeoutMs?: number;
@@ -75,7 +81,7 @@ export interface FederationResolveOptions {
 
 /**
  * Normalize one federation timeout knob. Non-numeric, non-finite,
- * non-positive, or over-the-cap values fall back to `fallback` and log a
+ * below-minimum, or over-the-cap values fall back to `fallback` and log a
  * warning so a malformed value never silently disables the timeout.
  */
 export function normalizeFederationTimeout(
@@ -87,11 +93,11 @@ export function normalizeFederationTimeout(
   if (
     typeof value !== 'number' ||
     !Number.isFinite(value) ||
-    value <= 0 ||
+    value < FEDERATION_MIN_TIMEOUT_MS ||
     value > FEDERATION_MAX_TIMEOUT_MS
   ) {
     logger.warn(
-      `Invalid federation ${name} ${JSON.stringify(value)}; expected a number in (0, ${FEDERATION_MAX_TIMEOUT_MS}]. Using default ${fallback}ms.`,
+      `Invalid federation ${name} ${JSON.stringify(value)}; expected a number in [${FEDERATION_MIN_TIMEOUT_MS}, ${FEDERATION_MAX_TIMEOUT_MS}]. Using default ${fallback}ms.`,
       { component: 'federation', code: 'INVALID_TIMEOUT' },
     );
     return fallback;
@@ -581,7 +587,9 @@ export async function resolveFederationAddress(
     // Step 6: Fetch federation server
     const federationUrl = new URL(federationServer.forward_url);
     federationUrl.searchParams.set('type', 'name');
-    federationUrl.searchParams.set('addr', input);
+    // SEP-0002 names the lookup parameter `q`; `addr` is kept for older servers.
+    federationUrl.searchParams.set('q', input.trim());
+    federationUrl.searchParams.set('addr', input.trim());
 
     const federationLookup = await resolveStageHost(federationUrl.toString(), 'FEDERATION');
     if (!federationLookup) {
@@ -808,7 +816,9 @@ export function validateMemo(
 }
 
 /**
- * Parses the [[FEDERATION_SERVER]] forward_url from stellar.toml content.
+ * Parses the federation server URL from stellar.toml content: the standard
+ * top-level `FEDERATION_SERVER` key (SEP-0001), or a `[[FEDERATION_SERVER]]`
+ * table with `forward_url`.
  *
  * @param tomlContent Raw stellar.toml text
  * @returns The federation server descriptor or null if not found
@@ -822,6 +832,7 @@ export function parseFederationServerFromToml(
 
   const lines = tomlContent.split(/\r?\n/);
   let inFederationSection = false;
+  let inTopLevel = true;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -830,7 +841,15 @@ export function parseFederationServerFromToml(
     }
 
     if (line.startsWith('[')) {
+      inTopLevel = false;
       inFederationSection = /^\[\[?\s*FEDERATION_SERVER\s*\]?\]?$/i.test(line);
+      continue;
+    }
+
+    // SEP-0001 form: a top-level `FEDERATION_SERVER = "https://…"` key.
+    if (inTopLevel) {
+      const topLevel = /^FEDERATION_SERVER\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$/.exec(line);
+      if (topLevel) return { forward_url: topLevel[1] ?? topLevel[2] };
       continue;
     }
 

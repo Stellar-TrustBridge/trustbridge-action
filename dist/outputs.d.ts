@@ -60,6 +60,12 @@ export interface ActionOutputExtras {
      * `write_validation_json` is true. Published as `""` when absent.
      */
     validationJsonPath?: string;
+    /** #1077 — Federation lookup result; absent when no federation address was resolved. */
+    federation?: {
+        gAddress: string;
+        memoType?: string;
+        memo?: string;
+    };
 }
 /** The only two values a boolean action output may ever carry. */
 export type BooleanOutputString = 'true' | 'false';
@@ -112,7 +118,7 @@ export declare function normalizeBooleanOutputs<T extends Partial<Record<Boolean
  * A single source that provided a value for a given field.
  */
 export interface ConflictSource {
-    /** Symbolic source name: 'workflow_input' | 'assignee_map' | 'contract' | 'config_file'. */
+    /** Symbolic source name: 'dashboard_roster' | 'workflow_input' | 'assignee_map' | 'contract' | 'config_file'. */
     source: string;
     /** The raw value provided by this source (redacted if privacyMode). */
     value: string;
@@ -318,6 +324,10 @@ export interface ActionOutputs {
     diagnostics_zip_path: string;
     /** Issue #965 — outcome code of the diagnostics bundle (default `disabled`). */
     diagnostics_zip_status: string;
+    /** Issue #1077 — federation lookup results; empty when none was performed. */
+    federation_resolved_address: string;
+    federation_memo_type: string;
+    federation_memo: string;
 }
 export declare function toActionOutputs(result: ValidationResult, commentUrl?: string, fullReportPath?: string, extras?: ActionOutputExtras): ActionOutputs;
 /** One path-aware schema violation found in a structured action output. */

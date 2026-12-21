@@ -27,6 +27,14 @@ results are not aborted or corrupted.
 Neither boundary is a true OS-level sandbox — see
 [Resource limits](#resource-limits) for what is and is not enforced.
 
+## Enabling the plugin runner
+
+The `use_plugin_runner` input (default `"false"`, accepts `"true"`/`"false"`) is
+reserved for switching the action to this pipeline. It is **not wired yet**:
+`src/index.ts` always calls `runAccountChecks`, so `"true"` has no effect. The
+runner is usable today only as a library. See
+[Reserved inputs](USAGE.md#reserved-inputs).
+
 ## Plugin contract
 
 A plugin implements the `Plugin` interface from `src/plugin.ts`. The runner
@@ -168,6 +176,22 @@ not abort the run and does not alter the results produced by other plugins.
 This fail-closed, per-plugin isolation is what allows unreliable third-party
 checks to be included without risking unrelated account validation.
 
+## Enabling external plugins
+
+Set both inputs. The path list is the allowlist: nothing else is loaded.
+
+```yaml
+with:
+  use_plugin_runner: true
+  trustbridge_plugins_path: plugins/kyc.cjs,plugins/region.mjs
+```
+
+- If `use_plugin_runner` is not `true`, no plugin is loaded and the run logs a warning.
+- Plugins must be JavaScript (`.cjs`, `.js` or `.mjs`). The Action runs on Node 20, which cannot load `.ts` files, so compile TypeScript plugins first.
+- The built-in checks always run. Plugin checks are added to the result and can fail it, but cannot turn a failed result into a pass. When a plugin is the only failure, `reason_code` is `FAILED`.
+- `run()` must return `{ passed, detail }` synchronously. Any other value, including a Promise, fails that check.
+- Plugins run for `stellar_address_input` only, not for batch rows. For an unfunded account `ctx.account` is `null`. They do not run when Horizon could not be reached.
+
 ## Plugin loading and security
 
 Plugins are loaded by `src/pluginLoader.ts`. The loader enforces several
@@ -175,8 +199,8 @@ security checks before a plugin file is imported:
 
 1. **Path must be relative** — absolute paths are rejected with reason
    `path_traversal`.
-2. **Lexical path must stay inside the workspace root** — `../` segments that
-   escape the workspace root are rejected with reason `path_traversal`.
+2. **Lexical path must stay inside the workspace root** — the check respects path
+   separators (`/ws-evil` is not inside `/ws`); `../` segments that escape the workspace root are rejected with reason `path_traversal`.
 3. **Realpath must stay inside the workspace root** — after confirming the file
    exists, the loader calls `fs.realpathSync` to resolve any symlinks or
    Windows junctions and checks that the resolved path is still under the

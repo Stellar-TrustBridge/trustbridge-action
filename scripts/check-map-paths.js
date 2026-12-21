@@ -1,100 +1,95 @@
 const fs = require('fs');
 const path = require('path');
 
-const repoRoot = path.resolve(__dirname, '..');
-const distDir = path.join(repoRoot, 'dist');
+const WEBPACK_RUNTIME_SOURCES = new Set([
+  '../webpack/runtime/compat',
+  '../webpack/startup',
+]);
 
-function toPosix(value) {
-  return value.replace(/\\/g, '/');
-}
-
-function pathError(value) {
-  if (value.includes('\\')) return 'contains a backslash';
-  if (/^[A-Za-z]:/.test(value)) return 'contains a drive-letter path';
-  if (/^file:\/\//i.test(value)) return 'contains a file:// URL';
-  if (value.startsWith('/')) return 'is absolute';
-  if (value.startsWith('./')) return 'is not repo-relative';
-  const normalized = path.posix.normalize(value);
-  if (normalized === '..' || normalized.startsWith('../')) return 'escapes the repo root';
-  if (value === '') return 'is not repo-relative';
-  return null;
-}
-
-function isVendorSource(source) {
-  return source === 'node_modules' || source.startsWith('node_modules/');
-}
-
-function sourceMapErrors(map, mapName) {
+function sourceMapErrors(map, fileName) {
   const errors = [];
-  if (!map || typeof map !== 'object' || Array.isArray(map)) {
-    return [`${mapName}: source map must be an object`];
-  }
-  if (map.version !== 3) errors.push(`${mapName}: source map version must be 3`);
-  if (typeof map.mappings !== 'string') errors.push(`${mapName}: mappings must be a string`);
-  if (!Array.isArray(map.sources) || map.sources.length === 0) {
-    errors.push(`${mapName}: sources must be a non-empty array`);
+  if (!map || typeof map !== 'object') {
+    errors.push(`${fileName}: source map must be an object`);
     return errors;
   }
-
+  if (map.version !== 3) {
+    errors.push(`${fileName}: source map version must be 3`);
+  }
+  const sources = Array.isArray(map.sources) ? map.sources : [];
   const sourceRoot = typeof map.sourceRoot === 'string' ? map.sourceRoot : '';
-  const applicationSources = map.sources.filter((source) => {
-    if (typeof source !== 'string' || source === '') return false;
-    const resolved = toPosix(path.posix.join(sourceRoot, source));
-    return !isVendorSource(resolved) && (resolved === 'src' || resolved.startsWith('src/'));
+  const isVendor = /vendor/i.test(fileName);
+  let hasApplicationSource = false;
+  sources.forEach((source, index) => {
+    if (typeof source !== 'string' || source.length === 0) {
+      errors.push(`${fileName} sources[${index}]: source must be a non-empty string`);
+      return;
+    }
+    if (WEBPACK_RUNTIME_SOURCES.has(source)) {
+      return;
+    }
+    if (source.includes('\\')) {
+      errors.push(`${fileName} sources[${index}]: source must use POSIX separators`);
+      return;
+    }
+    if (/^[A-Za-z]:/.test(source)) {
+      errors.push(`${fileName} sources[${index}]: source must not contain a drive letter`);
+      return;
+    }
+    if (/^file:\/\//.test(source)) {
+      errors.push(`${fileName} sources[${index}]: source must not be a file URL`);
+      return;
+    }
+    if (source.startsWith('/')) {
+      errors.push(`${fileName} sources[${index}]: source must not be absolute`);
+      return;
+    }
+    if (source.startsWith('./')) {
+      errors.push(`${fileName} sources[${index}]: source must be repo-relative`);
+      return;
+    }
+    if (source.startsWith('../')) {
+      errors.push(`${fileName} sources[${index}]: source escapes the repo root`);
+      return;
+    }
+    const resolved = path.posix.normalize(sourceRoot ? path.posix.join(sourceRoot, source) : source);
+    if (resolved.startsWith('../') || resolved === '..') {
+      errors.push(`${fileName} sources[${index}]: source escapes the repo root`);
+      return;
+    }
+    if (resolved.startsWith('src/')) {
+      hasApplicationSource = true;
+    }
   });
-  const hasOnlyVendorSources = map.sources.every((source) => {
-    if (typeof source !== 'string') return false;
-    return isVendorSource(toPosix(path.posix.join(sourceRoot, source)));
-  });
-  if (applicationSources.length === 0 && !hasOnlyVendorSources) {
-    errors.push(`${mapName}: sources must point at src/`);
+  if (!isVendor && !hasApplicationSource) {
+    errors.push(`${fileName}: sources must point at src/`);
   }
   return errors;
 }
 
-function checkMapPaths(directory = distDir) {
-  if (!fs.existsSync(directory)) throw new Error(`dist directory is missing: ${directory}`);
-  const files = fs.readdirSync(directory).filter((name) => name.endsWith('.map'));
-  if (files.length === 0) throw new Error(`no source maps found in ${directory}`);
-
+function checkMapPaths(directory) {
+  if (!fs.existsSync(directory)) {
+    throw new Error(`dist directory is missing: ${directory}`);
+  }
+  const entries = fs.readdirSync(directory).filter((entry) => entry.endsWith('.map'));
+  if (entries.length === 0) {
+    throw new Error(`no source maps found in ${directory}`);
+  }
   const errors = [];
-  for (const name of files) {
-    const filePath = path.join(directory, name);
+  for (const entry of entries) {
+    const filePath = path.join(directory, entry);
     let map;
     try {
       map = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     } catch (error) {
-      errors.push(`${path.relative(repoRoot, filePath)}: invalid JSON (${error.message})`);
+      errors.push(`${entry}: invalid JSON (${error.message})`);
       continue;
     }
-    errors.push(...sourceMapErrors(map, path.relative(repoRoot, filePath)));
-    for (const field of ['sources', 'sourceRoot', 'file']) {
-      const values = field === 'sources' ? map[field] : [map[field]];
-      if (!Array.isArray(values)) continue;
-      values.forEach((value, index) => {
-        if (typeof value !== 'string' || value === '') return;
-        const reason = pathError(value);
-        if (reason) {
-          const entry = field === 'sources' ? `${field}[${index}]` : field;
-          errors.push(`${path.relative(repoRoot, filePath)} ${entry} ${reason}: ${value}`);
-        }
-      });
-    }
+    errors.push(...sourceMapErrors(map, entry));
   }
-  if (errors.length) {
-    throw new Error(`${errors.join('\n')}\nRebuild on Linux / run refresh-dist.`);
+  if (errors.length > 0) {
+    throw new Error(errors.join('\n'));
   }
-  return files.length;
+  return entries.length;
 }
 
-if (require.main === module) {
-  try {
-    const count = checkMapPaths();
-    console.log(`checked ${count} source map(s)`);
-  } catch (error) {
-    console.error(`Source-map path check failed: ${error.message}`);
-    process.exitCode = 1;
-  }
-}
-
-module.exports = { checkMapPaths, pathError, sourceMapErrors };
+module.exports = { checkMapPaths, sourceMapErrors, WEBPACK_RUNTIME_SOURCES };

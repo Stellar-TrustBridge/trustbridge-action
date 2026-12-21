@@ -254,6 +254,10 @@ with:
 ```
 When configured, TrustBridge issues an HTTP GET request to `dashboard_roster_url`. When `dashboard_roster_secret` is set, requests include `X-TrustBridge-Timestamp` and `X-TrustBridge-Signature: sha256=<hex_hmac>` headers. The API must return a JSON dictionary mapping logins to addresses (e.g. `{"alice": "G...", "bob": "G..."}`).
 
+Roster entries override `assignee_address_map`, which overrides `stellar_address_input`. The assignee login comes from the event (`payload.assignee`, else the first issue/PR assignee). When sources disagree, the run logs a warning and sets `has_conflicts: 'true'` with a masked `conflict_report`.
+
+If the roster cannot be fetched (timeout, non-2xx, invalid JSON, over 1 MB, blocked URL), the run **fails** before any Horizon request. It never falls back to a lower-precedence address. The timeout is clamped to 1000–60000 ms.
+
 **Security Tradeoffs:** `dashboard_roster_url` enforces HTTPS by default and protects against SSRF (Server-Side Request Forgery) by blocking loopback and private IP addresses. Setting `dashboard_roster_allow_http: 'true'` disables the HTTPS enforcement for the dashboard URL, which may expose the roster fetching traffic (and any signature headers) to interception. This should only be used for local testing or mock endpoints.
 
 ### Soroban Contract Roster (Issue #318)
@@ -893,7 +897,28 @@ with:
   github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-When `federation_resolution_enabled` is `false` (the default), `stellar_address_input` must already be a plain G-address. No network request is made for federation.
+When `federation_resolution_enabled` is `false` (the default), `stellar_address_input` must already be a plain G-address. No network request is made for federation, and a `user*domain` address fails with a message naming this input.
+
+When enabled, the address is resolved before validation and these outputs are set (all empty when no lookup ran):
+
+| Output | Meaning |
+|---|---|
+| `federation_resolved_address` | The resolved address that was validated. |
+| `federation_memo_type` | `text`, `id` or `hash` when a memo is required. |
+| `federation_memo` | The memo value to attach to payments. |
+
+A failed lookup fails the run before any Horizon request; the preceding log warning carries the error code (for example `TOML_NXDOMAIN` or `MEMO_REQUIRED`).
+
+### Timeout bounds
+
+`resolveFederationAddress` applies separate DNS and HTTP timeouts to each lookup. There is no action input for them; library callers can pass `dnsTimeoutMs` and `httpTimeoutMs`.
+
+| Option | Default | Minimum | Maximum |
+|---|---|---|---|
+| `dnsTimeoutMs` | 5000 ms | 1 ms | 60000 ms |
+| `httpTimeoutMs` | 10000 ms | 1 ms | 60000 ms |
+
+Out-of-range or non-numeric values are **not** clamped to the nearest bound: they fall back to the default and log an `INVALID_TIMEOUT` warning. Fractional values are rounded down. An omitted value uses the default without a warning.
 
 ### When a memo is mandatory
 
@@ -1725,13 +1750,22 @@ with:
   ledger_freshness_fail_on_stale: false # false = warn only (default)
 ```
 
-When `ledger_freshness_fail_on_stale: true` is set, a stale node causes the
-action to hard-fail before running any account checks.
+The guard fetches `GET <horizon_url>/` once per run, before any account check,
+and reads `history_latest_ledger_closed_at`.
 
-The guard fetches `GET <horizon_url>/` and reads
-`history_latest_ledger_closed_at`. If the value is missing or unparseable,
-the guard emits a warning and proceeds (fail-open) — a Horizon outage won't
-cause a silent false-pass.
+| Probe result | `ledger_freshness_fail_on_stale: false` (default) | `ledger_freshness_fail_on_stale: true` |
+|---|---|---|
+| `ok` | Continue | Continue |
+| `stale` (lag above `max_ledger_lag_seconds`) | Workflow warning, then continue | Blocked |
+| `unknown` (probe failed, timestamp missing or unparseable, clock skew) | Workflow warning, then continue | Blocked |
+
+A blocked run makes no account request: `ready` is `false`, `reason_code` is
+`HORIZON_ERROR` (`HORIZON_TIMEOUT` when the probe timed out), and batch
+validation is skipped with a failed step. `fail_on_missing: false` still
+downgrades the single-address failure to a warning.
+
+The result appears in the comment and as a `Ledger freshness` row in the Job
+Summary. The probe covers `horizon_url` only, not the fallback URLs.
 
 Freshness lag and latest ledger sequence are recorded as metrics
 (`freshness_lag_seconds`, `freshness_latest_ledger`) and visible in the
@@ -2170,7 +2204,7 @@ TrustBridge resolves the Stellar G-address to validate using the following prece
 | Priority    | Source                        | When used                                                                                        | Conflict handling                                                                            |
 | ----------- | ----------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | 1 (highest) | **Soroban contract registry** | `soroban_rpc_url` + `contract_id` are set and `get_address(username)` returns a non-empty result | Wins over assignee map and direct input; contract lookup failure falls through to priority 2 |
-| 2           | **Assignee address map**      | `assignee_address_map` is set and the current assignee login matches an entry                    | Wins over direct input; missing assignee is a hard error                                     |
+| 2           | **Dashboard roster, then assignee address map** | `dashboard_roster_url` / `assignee_address_map` is set and the current assignee login matches an entry | The roster wins over the map, and both win over direct input. With no match, direct input is used with a warning; without direct input it is a hard error |
 | 3 (lowest)  | **Direct input**              | `stellar_address_input` is set                                                                   | Used when neither contract nor map produces an address                                       |
 
 ### When multiple sources are configured
@@ -2613,9 +2647,19 @@ Key recommendations for cron runs:
 
 TrustBridge supports optional TLS certificate pinning for the Horizon endpoint.
 When `horizon_pin_fingerprint` is set to the SHA-256 fingerprint of the Horizon
-server's TLS certificate, TrustBridge performs a pre-flight TLS probe before
-each Horizon fetch. If the certificate fingerprint does not match, the action
-fails immediately with reason code `TLS_ERROR`.
+server's TLS certificate, TrustBridge checks the certificate during the TLS
+handshake of every Horizon request, before the request is sent. If the
+fingerprint does not match, the action fails with reason code `TLS_ERROR`.
+
+- The pin applies to `horizon_url` **and** to the fallback URLs. A mismatch is
+  never retried and never fails over. A fallback host must present the same
+  certificate.
+- Standard certificate validation still applies, even with
+  `NODE_TLS_REJECT_UNAUTHORIZED=0`. For a private CA, set `NODE_EXTRA_CA_CERTS`.
+- `http://` Horizon URLs and HTTP redirects are refused while a pin is set.
+- The check also works through `HTTPS_PROXY`. A proxy that intercepts TLS
+  presents its own certificate, so the pin fails.
+- A value that is not 64 hex digits fails the run before any request.
 
 ```yaml
 steps:
@@ -2728,7 +2772,7 @@ GHES runners are often on restricted corporate networks that require an HTTP/HTT
 | `NO_PROXY` / `no_proxy` | Comma-separated hostnames to bypass the proxy | `localhost,127.0.0.1,.corp.local` |
 
 **How it works:**
-- Horizon fetches (`src/horizon.ts`) automatically route through the proxy when `HTTPS_PROXY` is set
+- Horizon, stellar.toml, federation, Soroban RPC, Friendbot, webhook and OTLP requests route through the proxy when `HTTPS_PROXY` is set
 - Octokit client (comment posting, Checks API, wallet labels, auto-unassign) uses the proxy agent
 - `NO_PROXY` entries are honored — hosts matching the list connect directly without the proxy
 - SSRF protections remain active — the proxy only handles transport
@@ -3217,14 +3261,13 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-### Dead code cleanup
+### Source code pointers for errors and validation
 
-Removed duplicate/orphaned modules:
-
-- `src/error-log.ts` — was a duplicate of `src/horizon.ts`
-- `src/validator.ts` — was a duplicate of `src/metrics.ts`
-
-**Migration:** No action needed. These modules were not exposed in the public API and existing workflows are unaffected.
+Structured log formatting and redaction are implemented in
+[`src/logger.ts`](../src/logger.ts); reusable input validation is implemented
+in [`src/validation.ts`](../src/validation.ts). For the runtime behavior and
+operator guidance, see [structured log wrappers](ERROR_HANDLING.md#structured-log-wrappers-issue-1047)
+and [input validation errors](ERROR_HANDLING.md#input-validation-errors).
 
 ### GitHub Checks API for required status gates
 
@@ -3476,9 +3519,32 @@ if (!result.allowed) {
 
 ---
 
+## Reserved inputs
+
+These inputs are declared in `action.yml` but `src/index.ts` does not read them
+yet. Setting them is harmless, and has **no effect**: do not rely on them.
+
+| Input | Default | Accepted values | Wiring status |
+|-------|---------|-----------------|---------------|
+| `dashboard_webhook_url` | `''` (empty) | Empty, or an HTTPS URL | Not wired. Intended as a backwards-compatible alias for `webhook_url`; no notification is sent and the value is not validated. |
+| `use_plugin_runner` | `"false"` | `"true"` or `"false"` | Not wired. Intended to run checks through `src/pluginRunner.ts`; every run uses `runAccountChecks`, whatever the value. |
+
+```yaml
+- uses: Stellar-TrustBridge/trustbridge-action@v1
+  with:
+    stellar_address_input: ${{ vars.STELLAR_ADDRESS }}
+    github_token: ${{ secrets.GITHUB_TOKEN }}
+    dashboard_webhook_url: 'https://dashboard.example.com/api/webhooks/trustbridge-action' # no effect yet
+    use_plugin_runner: 'false' # 'true' has no effect yet
+```
+
+Other inputs with no consumer are tracked in
+[INPUT_VALIDATION.md](INPUT_VALIDATION.md#input-usage-check). See also
+[PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md#enabling-the-plugin-runner).
+
 ## Dashboard webhook receiver contract (Issue #326)
 
-TrustBridge POSTs a signed JSON notification to `webhook_url` after every validation run. This section is the **action-side contract freeze** — everything described here is guaranteed by the code in `src/webhook.ts` and is covered by the golden fixture at `__tests__/fixtures/webhook-payload.json`.
+TrustBridge POSTs a signed JSON notification to `webhook_url` after every validation run, except with `posting_mode: dry-run`. The URL must be public `https://`; an invalid URL or `webhook_auth_mode` fails the run before validation. Network errors and timeouts only log a warning; any HTTP response, including 4xx/5xx, is logged as delivered with its status code. This section is the **action-side contract freeze** — everything described here is guaranteed by the code in `src/webhook.ts` and is covered by the golden fixture at `__tests__/fixtures/webhook-payload.json`.
 
 ### Enabling webhooks
 
@@ -3663,7 +3729,7 @@ Receivers MUST treat a `truncated: true` payload as a **partial** signal, not a 
 
 #### Redaction policy (Issue #675)
 
-Every Stellar identifier is redacted to `first4…last4` before the payload leaves the runner, and before it is written to the debug log. This covers `stellar_address`, `assets[].asset_issuer`, and any address inside a `result.checks[].label`. It applies to classic G-accounts and to 56-character Soroban C-contract ids alike. The match uses the same StrKey rule as `validation.ts` (`C` + 55 base32 characters). An id glued to other text (for example `sac_CAAA…`) is still redacted. With `debug_mode: true` the action logs the outbound JSON, and no full 56-character G- or C-address appears in it. Receivers that hash the address therefore see only the redacted form; use `repository` + `issue_number` as the stable correlation key.
+Every Stellar identifier is redacted to `first4…last4` before the payload leaves the runner, and before it is written to the debug log. This covers `stellar_address`, `assets[].asset_issuer`, and any address inside a `result.checks[].label`. It applies to classic G-accounts and to 56-character Soroban C-contract ids alike. The match uses the same StrKey rule as [`src/validation.ts`](../src/validation.ts) (`C` + 55 base32 characters). An id glued to other text (for example `sac_CAAA…`) is still redacted. With `debug_mode: true` the action logs the outbound JSON, and no full 56-character G- or C-address appears in it. Receivers that hash the address therefore see only the redacted form; use `repository` + `issue_number` as the stable correlation key. See [invalid Stellar address](ERROR_HANDLING.md#invalid-stellar-address) for runtime validation behavior.
 
 **Golden fixture:** `__tests__/fixtures/webhook-payload.json` contains a canonical example of a passing-run payload and is imported by `webhook.test.ts` to verify structural compliance.
 
@@ -3746,8 +3812,8 @@ examples: [SCHEMA.md — Webhook payload versioning policy](SCHEMA.md#webhook-pa
 ### End-to-end dry-run verification
 
 The repository's [`dry-run.yml`](../.github/workflows/dry-run.yml) workflow runs
-the action against the deterministic WireMock Horizon server in a Node 20/22
-matrix. Each job also starts a local mock receiver that verifies the signature
+the action against the deterministic WireMock Horizon server on Node 24.
+Each job also starts a local mock receiver that verifies the signature
 over the raw request body with a timing-safe comparison and rejects payloads
 whose `schema_version` is not `"1"`. The workflow uses `posting_mode: dry-run`
 and never calls a live dashboard or sends the test secret to logs.
@@ -4042,11 +4108,10 @@ pin the Horizon TLS certificate to an expected SHA-256 fingerprint:
     horizon_pin_fingerprint: 'AA:BB:CC:DD:...:FF'   # SHA-256, colon-separated hex
 ```
 
-When `horizon_pin_fingerprint` is set, TrustBridge opens a TLS probe connection
-to `horizon_url` **before** any account fetch, retrieves the server certificate,
-computes its SHA-256 fingerprint over the raw DER bytes, and compares it against
-the configured value. If they differ, the action fails immediately with a clear
-`HorizonPinMismatchError` and no Horizon data is consumed.
+When `horizon_pin_fingerprint` is set, TrustBridge checks the SHA-256 fingerprint
+of the server certificate (raw DER bytes) during the TLS handshake of every
+Horizon request, primary and fallback. If it differs from the configured value,
+the action fails with `TLS_ERROR` and no Horizon data is consumed.
 
 > **Security warning:**
 > Pin rotation will break your workflow until you update `horizon_pin_fingerprint`.
@@ -4222,12 +4287,12 @@ Tests validate:
 - **Fail-open:** Permission errors logged as warnings, validation continues
 - **Testing:** Checks API mocked for unit tests (no live GitHub integration required)
 
-### Cleanup — Dead Code Removal
+### Current source locations
 
-- **Removed:** `src/error-log.ts` (duplicate of `src/horizon.ts`)
-- **Removed:** `src/validator.ts` (duplicate of `src/metrics.ts`)
-- **Impact:** Zero; these modules were not part of the public API
-- **Verify:** `npm run build && npm test` confirm no imports of deleted modules
+For current implementation pointers, structured logging lives in
+[`src/logger.ts`](../src/logger.ts) and reusable input validation lives in
+[`src/validation.ts`](../src/validation.ts). See the [error handling guide](ERROR_HANDLING.md)
+for their user- and operator-facing behavior.
 
 
 ---
@@ -4538,7 +4603,7 @@ Legacy aliases such as `skip_if_maintainer`, `ready_pass_label`, `ready_label_pa
 
 ### Dry-run side-effect boundary
 
-`posting_mode: dry-run` computes the same Horizon checks, summaries, outputs, and failure decision as enforce mode, but performs no GitHub mutations. It skips issue comments, check runs, wallet/ready labels, assignee removal, and Projects v2 status updates. Use it for rehearsal workflows and fork pull requests.
+`posting_mode: dry-run` computes the same Horizon checks, summaries, outputs, and failure decision as enforce mode, but performs no GitHub mutations. It skips issue comments, check runs, wallet/ready labels, assignee removal, and Projects v2 status updates. It also skips the `webhook_url` notification. Use it for rehearsal workflows and fork pull requests.
 
 ### Horizon Retry-After behavior
 

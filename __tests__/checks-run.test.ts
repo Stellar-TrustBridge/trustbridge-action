@@ -40,6 +40,18 @@ describe('checks-run', () => {
     it('returns failure when valid is false', () => {
       expect(determineCheckConclusion({ valid: false } as any)).toBe('failure');
     });
+
+    it('returns neutral when valid is undefined', () => {
+      expect(determineCheckConclusion({} as any)).toBe('neutral');
+    });
+
+    it('returns neutral when result is null', () => {
+      expect(determineCheckConclusion(null as any)).toBe('neutral');
+    });
+
+    it('returns neutral when result is undefined', () => {
+      expect(determineCheckConclusion(undefined as any)).toBe('neutral');
+    });
   });
 
   describe('buildCheckAnnotations', () => {
@@ -55,6 +67,36 @@ describe('checks-run', () => {
         { path: 'trustbridge-validation', start_line: 1, end_line: 1, annotation_level: 'notice', title: 'Check 1', message: 'Detail 1' },
         { path: 'trustbridge-validation', start_line: 1, end_line: 1, annotation_level: 'failure', title: 'Check 2', message: 'Detail 2' }
       ]);
+    });
+
+    it('returns an empty array when checks are missing', () => {
+      expect(buildCheckAnnotations({} as any)).toEqual([]);
+    });
+
+    it('returns an empty array when result is null', () => {
+      expect(buildCheckAnnotations(null as any)).toEqual([]);
+    });
+
+    it('caps annotations at 50 entries', () => {
+      const checks = Array.from({ length: 60 }, (_, i) => ({
+        passed: i % 2 === 0,
+        label: `Check ${i}`,
+        detail: `Detail ${i}`
+      }));
+      const annotations = buildCheckAnnotations({ checks } as any);
+      expect(annotations).toHaveLength(50);
+      expect(annotations[0].title).toBe('Check 0');
+      expect(annotations[49].title).toBe('Check 49');
+    });
+
+    it('falls back to default title and message when fields are missing', () => {
+      const annotations = buildCheckAnnotations({
+        checks: [{ passed: false }]
+      } as any);
+      expect(annotations).toHaveLength(1);
+      expect(annotations[0].annotation_level).toBe('failure');
+      expect(annotations[0].title).toBeTruthy();
+      expect(annotations[0].message).toBeTruthy();
     });
   });
 
@@ -74,6 +116,24 @@ describe('checks-run', () => {
       expect(mockCreateCheck).toHaveBeenCalled();
     });
 
+    it('maps a failing result to a failure conclusion', async () => {
+      mockCreateCheck.mockResolvedValueOnce({ data: { id: 457 } });
+      const failing = {
+        valid: false,
+        checks: [{ passed: false, label: 'Trustline', detail: 'missing' }]
+      } as any;
+      const result = await createCheckRun(failing, 'fake-token');
+      expect(result.success).toBe(true);
+      expect(mockCreateCheck.mock.calls[0][0].conclusion).toBe('failure');
+    });
+
+    it('maps an indeterminate result to a neutral conclusion', async () => {
+      mockCreateCheck.mockResolvedValueOnce({ data: { id: 458 } });
+      const result = await createCheckRun({} as any, 'fake-token');
+      expect(result.success).toBe(true);
+      expect(mockCreateCheck.mock.calls[0][0].conclusion).toBe('neutral');
+    });
+
     it('fails open on HTTP 403', async () => {
       const error: any = new Error('Permission denied');
       error.status = 403;
@@ -85,6 +145,17 @@ describe('checks-run', () => {
       expect(core.warning).toHaveBeenCalled();
     });
 
+    it('fails open on HTTP 404', async () => {
+      const error: any = new Error('Not found');
+      error.status = 404;
+      mockCreateCheck.mockRejectedValueOnce(error);
+
+      const result = await createCheckRun(validResult, 'fake-token');
+      expect(result.success).toBe(false);
+      expect(result.message).toMatch(/404/);
+      expect(core.warning).toHaveBeenCalled();
+    });
+
     it('fails open on network failure', async () => {
       mockCreateCheck.mockRejectedValueOnce(new Error('Network error'));
 
@@ -92,6 +163,14 @@ describe('checks-run', () => {
       expect(result.success).toBe(false);
       expect(result.message).toMatch(/Network error/);
       expect(core.warning).toHaveBeenCalled();
+    });
+
+    it('fails open when the API returns no data', async () => {
+      mockCreateCheck.mockResolvedValueOnce({ data: undefined });
+
+      const result = await createCheckRun(validResult, 'fake-token');
+      expect(result.success).toBe(true);
+      expect(result.checkRunId).toBeUndefined();
     });
   });
 

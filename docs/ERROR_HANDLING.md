@@ -63,7 +63,7 @@ code here will fail the build.
 | `CONTRACT_DESTINATION_OK` | C-address destination check · `src/index.ts` | n/a | The Soroban C-address payout destination was confirmed on-chain. Horizon account/trustline checks are intentionally skipped for contract destinations. |
 | `CONTRACT_NOT_FOUND` | C-address destination check · `src/index.ts` | No | The Soroban C-address payout destination was not found on the configured Soroban RPC. The contract must exist on-chain before it is eligible for payout. |
 | `RATE_LIMIT_EXHAUSTED` | `HorizonRateLimitError` · `src/horizon.ts` | No (budget exhausted) | Horizon returned HTTP 429 and all retry attempts were exhausted (or `retry_max_total_wait_ms` budget was exceeded). |
-| `PIN_MISMATCH` | `HorizonPinMismatchError` · `src/horizon.ts` | No | The Horizon TLS certificate fingerprint did not match `horizon_pin_fingerprint`. Not retried — a fingerprint mismatch means the certificate has changed or a MITM is present. Update `horizon_pin_fingerprint` or investigate the endpoint. (Issue #303) |
+| `PIN_MISMATCH` | `HorizonPinMismatchError` · `src/horizon.ts` | No | Internal error class; the run-level `reason_code` is `TLS_ERROR`. The Horizon TLS certificate fingerprint did not match `horizon_pin_fingerprint`. Not retried — a fingerprint mismatch means the certificate has changed or a MITM is present. Update `horizon_pin_fingerprint` or investigate the endpoint. (Issue #303) |
 | `LABEL_SKIP` | `skipWhenLabelResult` · `src/checks.ts` | n/a (skip, not failure) | A label configured in `skip_when_label` is present on the issue or PR, so all Horizon checks were skipped. No account state was determined. Remove the label or reconfigure `skip_when_label` to resume validation. |
 | `WEBHOOK_PAYLOAD_TRUNCATED` | `enforceWebhookPayloadSize` · `src/webhook.ts` | n/a (delivered) | A webhook body exceeded `WEBHOOK_MAX_BODY_BYTES` (900000); trailing `assets` / `result.checks` entries were dropped and the truncated body was delivered with `truncated: true`. Webhook delivery code (`WebhookDeliveryResult.reason`), not a run-level `reason_code`. |
 | `WEBHOOK_SIZE_LIMIT_EXCEEDED` | `enforceWebhookPayloadSize` · `src/webhook.ts` | No | The webhook body could not be reduced below `WEBHOOK_MAX_BODY_BYTES`, so delivery was refused and nothing was sent. Webhook delivery code (`WebhookDeliveryResult.reason`), not a run-level `reason_code`. |
@@ -121,6 +121,19 @@ Examples that fail:
 - `http://169.254.169.254/latest/meta-data`
 
 **Behavior:** Disallowed `horizon_url` inputs are rejected early during validation (`validateHorizonUrl`), throwing a `HorizonError` before any network calls are dispatched. Metrics reporting host tags use clean, normalized host keys.
+
+---
+
+## SARIF output validation failures
+
+When `sarif_output_path` is configured, TrustBridge validates the generated
+SARIF document against the vendored SARIF 2.1.0 schema before writing it. A
+schema violation raises `SarifValidationError`; the output file is not
+created, and the error's `violations` list identifies the failing JSON paths.
+At most 50 violations are reported. If more are found, the final entry says
+that the list was truncated; correct the reported issues and rerun to see any
+remaining problems. See [SARIF output schema validation](SCHEMA.md#sarif-output-schema-validation)
+for the supported schema behavior.
 
 ---
 
@@ -246,7 +259,7 @@ Same retry policy as 429. Public Horizon occasionally returns 503 during mainten
 
 Default **15 seconds** per attempt. Network partitions or slow Horizon nodes trigger abort + retry.
 
-### Fetch stack (Node 20 / undici)
+### Fetch stack (Node 24 / undici)
 
 TrustBridge uses Node.js 20's built-in `fetch` API (backed by `undici`) for Horizon requests,
 with `node-fetch` as a compatibility layer. This means:

@@ -51,8 +51,8 @@ inputs:
   stellar_address_input:
     description: >-
       Stellar destination address (G-address or Soroban contract C-address)
-      to validate. Required unless assignee_address_map is set, in which case
-      the address is resolved from the map using the GitHub assignee login.
+      to validate. Required unless assignee_address_map or dashboard_roster_url
+      is set, in which case the address is resolved from the map using the GitHub assignee login.
       C-address destinations are checked via Soroban RPC and skip Horizon
       account/trustline balance checks.
     required: false
@@ -505,10 +505,9 @@ inputs:
     default: ''
   dashboard_webhook_url:
     description: >-
-      Optional dashboard webhook URL (alias / Wave #38 harness input). When set,
-      TrustBridge POSTs a signed notification after every validation run.
-      Prefer webhook_url for production; this input remains for dry-run smoke
-      tests and backwards-compatible workflows.
+      Reserved dashboard webhook URL (alias / Wave #38 harness input). Accepted
+      for backwards compatibility but not currently read by the action: setting
+      it sends no notification. See docs/USAGE.md#reserved-inputs.
     required: false
     default: ''
   onboarding_checklist:
@@ -531,7 +530,8 @@ inputs:
     default: "60"
   ledger_freshness_fail_on_stale:
     description: >-
-      When true and ledger freshness is stale, treat the run as invalid.
+      When true and ledger freshness is stale or cannot be determined, treat
+      the run as invalid and skip the account checks.
       Default false (warn only).
     required: false
     default: "false"
@@ -610,7 +610,8 @@ inputs:
   trustbridge_plugins_path:
     description: >-
       Comma-separated list of workspace-relative paths to external CheckPlugin
-      modules to load and register (e.g. "plugins/kyc.ts,plugins/custom-check.ts").
+      modules to load and register (e.g. "plugins/kyc.cjs,plugins/custom-check.mjs").
+      Requires use_plugin_runner: true. TypeScript files must be compiled first.
       Plugins are loaded from the workspace only and must be allowlisted here.
       Each path is validated against path-traversal attacks. Default empty (no
       external plugins). When a plugin fails to load, a warning is logged and
@@ -647,8 +648,8 @@ inputs:
     default: "1048576"
   use_plugin_runner:
     description: >-
-      Use the plugin-based check pipeline (runPlugins + core plugins)
-      instead of the monolith runAccountChecks. Default false. (Issue #198)
+      Run the external plugins listed in trustbridge_plugins_path after the
+      built-in checks. Default false. (Issue #198, #1079)
     required: false
     default: "false"
 
@@ -802,9 +803,9 @@ inputs:
     description: >-
       Optional TLS certificate fingerprint (SHA-256, colon-separated hex, e.g.
       AA:BB:CC:...:FF) to pin the Horizon endpoint certificate against.
-      When set, TrustBridge performs a pre-flight TLS probe to the horizon_url
-      host and compares the server certificate fingerprint. A mismatch fails
-      the action immediately with a clear error. Default empty (pinning disabled).
+      When set, every Horizon request (primary and fallback) must present this
+      certificate. A mismatch fails the action with TLS_ERROR and never falls
+      back to another host. Default empty (pinning disabled).
       WARNING: Pin rotation will break your workflow until you update this value.
       Do not pin in shared public workflow examples. (Issue #303)
     required: false
@@ -814,7 +815,8 @@ inputs:
     description: >-
       Enable optional federation (user*domain) address resolution. When true,
       addresses in "user*domain" format are resolved via HTTPS stellar.toml
-      federation protocol. Default false. (Issue #257)
+      federation protocol and published as federation_resolved_address.
+      Default false. (Issue #257)
     required: false
     default: 'false'
 
@@ -829,7 +831,8 @@ inputs:
   dashboard_roster_url:
     description: >-
       Optional dashboard API URL to fetch the assignee roster via HTTP GET.
-      When configured, this overrides the local assignee_address_map.
+      When configured, its entries override the local assignee_address_map. A
+      failed fetch fails the run.
     required: false
     default: ''
 
@@ -1136,7 +1139,13 @@ outputs:
       Outcome of the optional diagnostics bundle: written, unchanged, disabled,
       invalid_path, invalid_max_bytes, too_large, or write_failed. See
       docs/TROUBLESHOOTING.md#diagnostics-bundle.
+  federation_resolved_address:
+    description: 'G-address a user*domain federation address resolved to, empty when no federation lookup ran'
+  federation_memo_type:
+    description: 'Memo type (text, id or hash) required by the federation server, empty when no memo is required'
+  federation_memo:
+    description: 'Memo value that must be attached to payments when federation_memo_type is set, empty otherwise'
 
 runs:
-  using: "node20"
+  using: "node24"
   main: "dist/index.js"

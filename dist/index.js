@@ -55377,6 +55377,13 @@ exports.BATCH_ADDRESS_LIMIT_REASON_CODE = 'BATCH_ADDRESS_LIMIT_EXCEEDED';
  * so an oversized matrix never spends rate budget or runner memory.
  */
 class BatchAddressLimitError extends Error {
+    reasonCode = exports.BATCH_ADDRESS_LIMIT_REASON_CODE;
+    /** Number of unique addresses requested. */
+    count;
+    /** Effective per-run limit. */
+    limit;
+    /** Minimum number of matrix legs needed to stay within `limit`. */
+    suggestedJobs;
     constructor(count, limit) {
         const suggestedJobs = Math.ceil(count / limit);
         super(`stellar_addresses contains ${count} unique addresses, which exceeds the ` +
@@ -55385,7 +55392,6 @@ class BatchAddressLimitError extends Error {
             `with at most ${limit} addresses per leg (at least ${suggestedJobs} legs), ` +
             `or raise batch_max_addresses (maximum ${inputs_1.BATCH_MAX_ADDRESSES_CEILING}). ` +
             'See docs/USAGE.md#batch-address-limit.');
-        this.reasonCode = exports.BATCH_ADDRESS_LIMIT_REASON_CODE;
         this.name = 'BatchAddressLimitError';
         this.count = count;
         this.limit = limit;
@@ -55728,6 +55734,7 @@ async function validateOneAddressTimed(address, config, horizonUrl, fetchOptions
 exports.MAX_BATCH_ADDRESSES = 1000;
 /** Malformed or oversized `stellar_addresses`; `code` is stable and documented. */
 class BatchInputError extends Error {
+    code;
     constructor(code, message) {
         super(message);
         this.code = code;
@@ -55737,6 +55744,8 @@ class BatchInputError extends Error {
 exports.BatchInputError = BatchInputError;
 /** A batch result list that does not line up with its input addresses. */
 class BatchOrderingError extends Error {
+    code;
+    index;
     constructor(code, message, index) {
         super(message);
         this.code = code;
@@ -56289,9 +56298,11 @@ const SUPPORTED_NAMED_BACKENDS = new Set(['memory', 'github-actions']);
  * GitHub Actions cache backend across matrix jobs and workflow runs.
  */
 class GitHubActionsCacheBackend {
+    cacheKeyPrefix;
+    cacheDir;
+    memCache = new Map();
     constructor(cacheKeyPrefix = 'trustbridge') {
         this.cacheKeyPrefix = cacheKeyPrefix;
-        this.memCache = new Map();
         this.cacheDir = path.join(os.tmpdir(), 'trustbridge-actions-cache');
         try {
             if (!fs.existsSync(this.cacheDir)) {
@@ -56417,7 +56428,7 @@ exports.GitHubActionsCacheBackend = GitHubActionsCacheBackend;
  * Issue #958 — default maximum time (ms) a single-flight waiter blocks on a
  * leader's in-flight fetch before failing with {@link SingleFlightTimeoutError}.
  */
-exports.DEFAULT_SINGLE_FLIGHT_WAIT_TIMEOUT_MS = 30000;
+exports.DEFAULT_SINGLE_FLIGHT_WAIT_TIMEOUT_MS = 30_000;
 /** Issue #958 — stable error code for a waiter that gave up on a hung leader. */
 exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE = 'SINGLE_FLIGHT_WAIT_TIMEOUT';
 /**
@@ -56426,22 +56437,24 @@ exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE = 'SINGLE_FLIGHT_WAIT_TIMEOUT';
  * no cache key, because keys embed Stellar addresses.
  */
 class SingleFlightTimeoutError extends Error {
+    code = exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE;
+    timeoutMs;
     constructor(timeoutMs) {
         super(`[TrustBridge] cache: timed out after ${timeoutMs}ms waiting for an in-flight fetch of the same key ` +
             `(${exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE}). The leader request may be hung; retry or raise the waiter timeout.`);
-        this.code = exports.SINGLE_FLIGHT_WAIT_TIMEOUT_CODE;
         this.name = 'SingleFlightTimeoutError';
         this.timeoutMs = timeoutMs;
     }
 }
 exports.SingleFlightTimeoutError = SingleFlightTimeoutError;
 class SimpleCache {
+    store = new Map();
+    negativeStore = new Map();
+    backend;
+    useBackend = false;
+    inFlight = new Map();
+    sfStats = { leaders: 0, waiters: 0, waiterResolved: 0, waiterTimeouts: 0 };
     constructor(options = {}) {
-        this.store = new Map();
-        this.negativeStore = new Map();
-        this.useBackend = false;
-        this.inFlight = new Map();
-        this.sfStats = { leaders: 0, waiters: 0, waiterResolved: 0, waiterTimeouts: 0 };
         // Warn when an unsupported named backend is requested so operators learn
         // immediately instead of silently getting in-memory-only behaviour.
         // Issue #462: unsupported backend values must not fail the workflow, but
@@ -56532,7 +56545,7 @@ class SimpleCache {
                 // Restore to in-memory cache as well
                 this.store.set(key, {
                     data,
-                    expiresAt: Date.now() + 60000, // in-memory copy gets default TTL
+                    expiresAt: Date.now() + 60_000, // in-memory copy gets default TTL
                 });
                 return data;
             }
@@ -56588,7 +56601,7 @@ class SimpleCache {
      *                persistent backend is configured.
      * @param ttlMs   Time to live in milliseconds.  Defaults to 60 seconds.
      */
-    set(key, data, ttlMs = 60000) {
+    set(key, data, ttlMs = 60_000) {
         // Always update in-memory store
         this.store.set(key, {
             data,
@@ -56812,14 +56825,16 @@ exports.ADAPTIVE_RECOVERY_SUCCESSES = 10;
  * 429s causes one decrease.
  */
 class AdaptiveConcurrency {
+    max;
+    limitValue;
+    active = 0;
+    epochValue = 0;
+    successes = 0;
+    streak = 0;
+    throttles = 0;
+    waiters = [];
     constructor(max) {
         this.max = max;
-        this.active = 0;
-        this.epochValue = 0;
-        this.successes = 0;
-        this.streak = 0;
-        this.throttles = 0;
-        this.waiters = [];
         this.max = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 1;
         this.limitValue = this.max;
         this.record();
@@ -57150,6 +57165,7 @@ exports.calculateRecommendedReserve = calculateRecommendedReserve;
 exports.checkAccountSponsored = checkAccountSponsored;
 exports.generateValidationReport = generateValidationReport;
 exports.buildAssetBalanceRequirement = buildAssetBalanceRequirement;
+const proxy_1 = __nccwpck_require__(28903);
 const horizon_1 = __nccwpck_require__(9164);
 const assets_1 = __nccwpck_require__(25462);
 const markdown_1 = __nccwpck_require__(83758);
@@ -57211,7 +57227,7 @@ async function detectNetworkMismatch(configuredHorizonUrl, stellarAddress, fetch
     }
     const checkUrl = `${altHorizonUrl}/accounts/${stellarAddress}`;
     try {
-        const fetcher = fetchFn ?? ((...args) => fetch(...args));
+        const fetcher = fetchFn ?? (0, proxy_1.resolveOutboundFetch)();
         const response = await fetcher(checkUrl, {
             method: "GET",
             headers: { Accept: "application/json" },
@@ -58890,6 +58906,7 @@ exports.MAX_IGNORE_PATTERNS = 100;
 exports.MAX_IGNORE_PATTERN_LENGTH = 200;
 /** Thrown for malformed or oversized ignore patterns; `code` is stable and documented. */
 class CodeownersIgnoreError extends Error {
+    code;
     constructor(code, message) {
         super(message);
         this.code = code;
@@ -59120,9 +59137,11 @@ function parseCodeownersMissingMode(value) {
 }
 /** Thrown in `strict` mode when no CODEOWNERS file is found (Issue #912). */
 class CodeownersMissingError extends Error {
+    reasonCode = exports.CODEOWNERS_MISSING_REASON_CODE;
+    /** Repository-relative paths that were searched, in order. */
+    searchedPaths;
     constructor(searchedPaths) {
         super(formatCodeownersMissingMessage(searchedPaths, 'strict'));
-        this.reasonCode = exports.CODEOWNERS_MISSING_REASON_CODE;
         this.name = 'CodeownersMissingError';
         this.searchedPaths = searchedPaths;
     }
@@ -61123,6 +61142,261 @@ function mergeConsumerConfig(actionInputs, consumerConfig, explicitInputs) {
 
 /***/ }),
 
+/***/ 74098:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+/**
+ * @file corePlugins.ts
+ * The three built-in TrustBridge checks expressed as CheckPlugins.
+ *
+ * These serve two purposes:
+ *   1. Reference implementations that plugin authors can study to
+ *      understand the expected shape of a plugin.
+ *   2. Drop-in replacements for the equivalent logic inside
+ *      `runAccountChecks` when projects want a fully plugin-driven
+ *      pipeline.
+ *
+ * The existing `runAccountChecks` monolith in `checks.ts` is **not**
+ * changed in this PR — these plugins coexist alongside it. A future
+ * major release may elect to replace `runAccountChecks` entirely with
+ * `runPlugins([...corePlugins])`.
+ *
+ * SECURITY: All detail strings that embed data from `ctx` use the same
+ * `escapeMarkdownInline` / `inlineCode` helpers as `runAccountChecks`
+ * so no untrusted value can inject Markdown formatting.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.CORE_PLUGIN_IDS = exports.corePlugins = exports.homeDomainPlugin = exports.xlmReservePlugin = exports.trustlinePlugin = exports.accountFundedPlugin = void 0;
+exports.registerCorePlugins = registerCorePlugins;
+const plugin_1 = __nccwpck_require__(34756);
+const checks_1 = __nccwpck_require__(42122);
+const horizon_1 = __nccwpck_require__(9164);
+const markdown_1 = __nccwpck_require__(83758);
+const links_1 = __nccwpck_require__(73346);
+const metrics_1 = __nccwpck_require__(35670);
+// ---------------------------------------------------------------------------
+// 1. Account funded
+// ---------------------------------------------------------------------------
+/**
+ * Checks that the Stellar account exists and is activated on the network.
+ *
+ * Passes  — `ctx.account` is not null (Horizon returned a 200).
+ * Fails   — `ctx.account` is null (Horizon returned 404 / account unfunded).
+ *
+ * Plugin id: `'trustbridge/account-funded'`
+ */
+exports.accountFundedPlugin = {
+    id: 'trustbridge/account-funded',
+    label: 'Account funded',
+    run(ctx) {
+        if (ctx.account !== null) {
+            return {
+                passed: true,
+                detail: `Account ${(0, markdown_1.inlineCode)(ctx.stellarAddress)} is active on the Stellar network.`,
+            };
+        }
+        const safeAddress = (0, markdown_1.inlineCode)(ctx.stellarAddress);
+        return {
+            passed: false,
+            detail: `Account ${safeAddress} was **not found** on Horizon — it may not be funded or activated yet.`,
+            remediation: [
+                `Activate ${safeAddress} by sending at least **${checks_1.STELLAR_MIN_ACCOUNT_BALANCE_XLM} XLM** (Stellar minimum account balance).`,
+                `Estimated setup cost: ~**${(0, checks_1.estimateTrustlineSetupCost)()} XLM** (1 XLM base + 0.5 XLM per trustline reserve).`,
+            ].join('\n\n'),
+        };
+    },
+};
+// ---------------------------------------------------------------------------
+// 2. Trustline
+// ---------------------------------------------------------------------------
+/**
+ * Checks that the account holds a trustline for the configured asset.
+ *
+ * Passes  — account has a trustline for `config.assetCode` / `config.assetIssuer`.
+ * Fails   — trustline is absent or account is not funded.
+ *
+ * Plugin id: `'trustbridge/trustline'`
+ */
+exports.trustlinePlugin = {
+    id: 'trustbridge/trustline',
+    label: 'Trustline',
+    run(ctx) {
+        const safeAssetCode = (0, markdown_1.escapeMarkdownInline)(ctx.config.assetCode);
+        const safeIssuer = (0, markdown_1.inlineCode)(ctx.config.assetIssuer);
+        const network = (0, links_1.inferStellarNetwork)(ctx.config.horizonUrl ?? '');
+        if (ctx.account === null) {
+            return {
+                passed: false,
+                detail: 'Cannot verify trustline until the account exists.',
+            };
+        }
+        const exists = (0, horizon_1.hasTrustline)(ctx.account, ctx.config.assetCode, ctx.config.assetIssuer);
+        const hasAnyTrustlines = ctx.account.balances.some((b) => b.asset_type !== 'native');
+        if (exists) {
+            return {
+                passed: true,
+                detail: `Trustline for **${safeAssetCode}** (${safeIssuer}) is configured.`,
+            };
+        }
+        const detail = hasAnyTrustlines
+            ? `Account has trustlines, but not for **${safeAssetCode}** issued by ${safeIssuer}.`
+            : 'Account has **zero trustlines** — add a trustline before receiving this asset.';
+        return {
+            passed: false,
+            detail,
+            remediation: `Add a **${safeAssetCode}** trustline using [Stellar Laboratory](${(0, links_1.buildChangeTrustLink)(network)}) (Change Trust operation) or a wallet such as [LOBSTR](${(0, links_1.buildLobstrLink)()}).`,
+        };
+    },
+};
+// ---------------------------------------------------------------------------
+// 3. XLM reserve
+// ---------------------------------------------------------------------------
+/**
+ * Checks that the account's native XLM balance meets the configured minimum.
+ *
+ * Passes  — balance ≥ `config.minXlmReserve`.
+ * Fails   — balance is below the minimum, or account is not funded.
+ *
+ * Plugin id: `'trustbridge/xlm-reserve'`
+ */
+exports.xlmReservePlugin = {
+    id: 'trustbridge/xlm-reserve',
+    label: 'XLM reserve',
+    run(ctx) {
+        if (ctx.account === null) {
+            return {
+                passed: false,
+                detail: `Cannot verify XLM balance. Fund the account with at least **${ctx.config.minXlmReserve} XLM**.`,
+            };
+        }
+        const xlmBalance = (0, horizon_1.getNativeBalance)(ctx.account);
+        const xlmNumeric = (0, horizon_1.parseHorizonBalance)(xlmBalance);
+        const reserve = (0, checks_1.buildReserveRequirement)(ctx.config.minXlmReserve, xlmNumeric);
+        if (reserve.met) {
+            return {
+                passed: true,
+                detail: `Balance **${(0, markdown_1.inlineCode)(xlmBalance)} XLM** meets the minimum of **${ctx.config.minXlmReserve} XLM**.`,
+            };
+        }
+        return {
+            passed: false,
+            detail: `Balance **${(0, markdown_1.inlineCode)(xlmBalance)} XLM** is below the required **${ctx.config.minXlmReserve} XLM**.`,
+            remediation: `Send at least **${reserve.missing} XLM** to ${(0, markdown_1.inlineCode)(ctx.account.account_id)} to meet the reserve requirement.`,
+        };
+    },
+};
+// ---------------------------------------------------------------------------
+// 4. SEP-0001 home domain (optional — skips when not configured)
+// ---------------------------------------------------------------------------
+/**
+ * Checks that the issuer account's on-chain `home_domain` field aligns with
+ * the configured expectation (SEP-0001).
+ *
+ * The check is **opt-in**: when `config.homeDomainCheckEnabled` is false
+ * (or absent) the plugin returns a passing no-op result and emits a
+ * `home_domain_skipped` counter so dashboards can distinguish "not
+ * configured" from a real outcome.
+ *
+ * Modes
+ * -----
+ * - `warn`   (default) — the check row is informational; a missing or
+ *   mismatched domain does NOT block `valid`.
+ * - `strict` — a non-`valid` outcome sets `passed = false`, which causes
+ *   `runPlugins` to set `valid = false` for the overall result.
+ *
+ * Metric tags emitted (via `globalMetrics`):
+ * - `home_domain_valid`    — domain present and matches expectation.
+ * - `home_domain_missing`  — issuer has no `home_domain` on-chain.
+ * - `home_domain_mismatch` — domain present but does not match expected.
+ * - `home_domain_skipped`  — check not enabled.
+ *
+ * Plugin id: `'trustbridge/home-domain'`
+ */
+exports.homeDomainPlugin = {
+    id: 'trustbridge/home-domain',
+    label: 'SEP-0001 home domain',
+    run(ctx) {
+        if (!ctx.config.homeDomainCheckEnabled) {
+            metrics_1.globalMetrics.incrementCounter('home_domain_skipped');
+            return {
+                passed: true,
+                detail: 'SEP-0001 home domain check is disabled (set `home_domain_check_enabled: true` to enable).',
+            };
+        }
+        const checkResult = (0, checks_1.evaluateHomeDomain)(ctx.account, ctx.config);
+        // Emit metrics regardless of mode so dashboards always get a data point.
+        metrics_1.globalMetrics.incrementCounter(`home_domain_${checkResult.outcome}`);
+        metrics_1.globalMetrics.recordMetric('home_domain_check', 1, 'count', {
+            outcome: checkResult.outcome,
+            mode: ctx.config.homeDomainCheckMode ?? 'warn',
+        });
+        const passed = !checkResult.blocksValid || checkResult.outcome === 'valid';
+        if (passed) {
+            return { passed: true, detail: checkResult.detail };
+        }
+        // Build remediation guidance for strict-mode failures.
+        const mode = ctx.config.homeDomainCheckMode ?? 'warn';
+        const remediation = checkResult.outcome === 'missing'
+            ? `The asset issuer (${(0, markdown_1.inlineCode)(ctx.config.assetIssuer)}) has not set a \`home_domain\` on their Stellar account. ` +
+                'Contact the issuer to publish SEP-0001 metadata, or disable this check if the issuer is exempt.'
+            : `The issuer \`home_domain\` does not match the expected value. ` +
+                `Expected: \`${(0, markdown_1.escapeMarkdownInline)(ctx.config.expectedHomeDomain ?? '')}\`. ` +
+                `Actual: \`${(0, markdown_1.escapeMarkdownInline)(checkResult.actualHomeDomain ?? '(none)')}\`. ` +
+                'Update `expected_home_domain` or contact the asset issuer.';
+        return {
+            passed: false,
+            detail: checkResult.detail,
+            remediation: mode === 'strict' ? remediation : undefined,
+        };
+    },
+};
+// ---------------------------------------------------------------------------
+// Convenience export — all four core plugins in canonical order
+// ---------------------------------------------------------------------------
+/**
+ * The four built-in checks in the order they appear in the comment table.
+ * Pass this array to `runPlugins()` to get a fully plugin-driven result
+ * equivalent to `runAccountChecks()`.
+ *
+ * Note: `homeDomainPlugin` is included but is a no-op when
+ * `config.homeDomainCheckEnabled` is false (the default), so existing
+ * workflows are unaffected.
+ *
+ * ```ts
+ * import { runPlugins } from './pluginRunner';
+ * import { corePlugins } from './corePlugins';
+ * import { PluginRegistry } from './plugin';
+ *
+ * const registry = new PluginRegistry();
+ * corePlugins.forEach(p => registry.register(p));
+ * const result = runPlugins(ctx, registry);
+ * ```
+ */
+exports.corePlugins = [
+    exports.accountFundedPlugin,
+    exports.trustlinePlugin,
+    exports.xlmReservePlugin,
+    exports.homeDomainPlugin,
+];
+/**
+ * Frozen list of built-in plugin ids, in canonical order. Must match the
+ * "Built-in plugins" table in `docs/PLUGIN_ARCHITECTURE.md`; enforced by
+ * `__tests__/core-plugins-freeze.test.ts`.
+ */
+exports.CORE_PLUGIN_IDS = Object.freeze(exports.corePlugins.map((p) => p.id));
+/**
+ * Register all core plugins with the default registry.
+ * Called once at action startup before any user plugins are loaded.
+ */
+function registerCorePlugins() {
+    exports.corePlugins.forEach((p) => plugin_1.defaultRegistry.register(p));
+}
+
+
+/***/ }),
+
 /***/ 61493:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -62224,6 +62498,7 @@ exports.DIAGNOSTICS_ZIP_REASONS = {
     writeFailed: 'write_failed',
 };
 class DiagnosticsZipError extends Error {
+    reason;
     constructor(reason, message) {
         super(message);
         this.reason = reason;
@@ -62558,6 +62833,879 @@ function buildPluginStderrDiagnostics(captures) {
 
 /***/ }),
 
+/***/ 74758:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+/**
+ * @file federation.ts
+ * Stellar federation address resolution with SSRF-safe TOML fetch.
+ *
+ * Implements optional federation (`user*domain`) resolution using
+ * HTTPS stellar.toml with full SSRF protection.
+ *
+ * Security:
+ *  - HTTPS-only enforcement (via fetchSSRFSafe)
+ *  - No private/internal IP ranges (SSRF blocklist)
+ *  - Safe redirects (same-origin only)
+ *  - Timeout and body size limits
+ *  - Username validation (alphanumeric + limited special chars)
+ *  - Domain validation (not private/loopback)
+ *
+ * Policy:
+ *  - Federation resolution is OFF by default (federation_resolution_enabled: false)
+ *  - Full SEP-0002 client functionality is explicitly out of scope
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.MEMO_TEXT_MAX_BYTES = exports.MEMO_HASH_HEX_LENGTH = exports.FEDERATION_MAX_TIMEOUT_MS = exports.FEDERATION_MIN_TIMEOUT_MS = exports.FEDERATION_HTTP_TIMEOUT_MS = exports.FEDERATION_DNS_TIMEOUT_MS = void 0;
+exports.normalizeFederationTimeout = normalizeFederationTimeout;
+exports.resolveFederationTimeouts = resolveFederationTimeouts;
+exports.resolveHostWithTimeout = resolveHostWithTimeout;
+exports.isFederationAddress = isFederationAddress;
+exports.parseFederationAddress = parseFederationAddress;
+exports.validateFederationUsername = validateFederationUsername;
+exports.validateFederationDomain = validateFederationDomain;
+exports.resolveFederationAddress = resolveFederationAddress;
+exports.validateMemo = validateMemo;
+exports.parseFederationServerFromToml = parseFederationServerFromToml;
+const ssrf_1 = __nccwpck_require__(19681);
+const checks_1 = __nccwpck_require__(42122);
+const logger_1 = __nccwpck_require__(86999);
+/** Maximum username length for federation addresses. */
+const MAX_USERNAME_LENGTH = 32;
+/** Allowed characters in federation usernames (alphanumeric, hyphens, underscores, periods). */
+const USERNAME_REGEX = /^[a-zA-Z0-9._-]+$/;
+/** Maximum federation response body size (64 KB). */
+const MAX_FEDERATION_BODY_BYTES = 64 * 1024;
+/**
+ * Default DNS/resolve timeout for each federation host lookup (5 seconds).
+ *
+ * Applied independently of {@link FEDERATION_HTTP_TIMEOUT_MS}: the DNS budget
+ * is spent resolving the `stellar.toml` / `FEDERATION_SERVER` hostname, and
+ * the HTTP budget only starts once the host has resolved. A slow resolver can
+ * therefore never eat into the HTTP budget, and a slow server can never be
+ * misreported as a DNS failure (Issue #906).
+ */
+exports.FEDERATION_DNS_TIMEOUT_MS = 5_000;
+/** Default HTTP request timeout for each federation fetch (10 seconds). */
+exports.FEDERATION_HTTP_TIMEOUT_MS = 10_000;
+/**
+ * Lower bound accepted for either federation timeout knob (1 ms). Sub-millisecond
+ * values would floor to `0` and make every lookup time out immediately.
+ */
+exports.FEDERATION_MIN_TIMEOUT_MS = 1;
+/** Upper bound accepted for either federation timeout knob (60 seconds). */
+exports.FEDERATION_MAX_TIMEOUT_MS = 60_000;
+/**
+ * Normalize one federation timeout knob. Non-numeric, non-finite,
+ * below-minimum, or over-the-cap values fall back to `fallback` and log a
+ * warning so a malformed value never silently disables the timeout.
+ */
+function normalizeFederationTimeout(value, fallback, name) {
+    if (value === undefined || value === null)
+        return fallback;
+    if (typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        value < exports.FEDERATION_MIN_TIMEOUT_MS ||
+        value > exports.FEDERATION_MAX_TIMEOUT_MS) {
+        logger_1.logger.warn(`Invalid federation ${name} ${JSON.stringify(value)}; expected a number in [${exports.FEDERATION_MIN_TIMEOUT_MS}, ${exports.FEDERATION_MAX_TIMEOUT_MS}]. Using default ${fallback}ms.`, { component: 'federation', code: 'INVALID_TIMEOUT' });
+        return fallback;
+    }
+    return Math.floor(value);
+}
+/**
+ * Resolve the effective, independent DNS and HTTP timeouts for a federation
+ * lookup (Issue #906).
+ */
+function resolveFederationTimeouts(options = {}) {
+    return {
+        dnsTimeoutMs: normalizeFederationTimeout(options.dnsTimeoutMs, exports.FEDERATION_DNS_TIMEOUT_MS, 'dnsTimeoutMs'),
+        httpTimeoutMs: normalizeFederationTimeout(options.httpTimeoutMs, exports.FEDERATION_HTTP_TIMEOUT_MS, 'httpTimeoutMs'),
+    };
+}
+/**
+ * Resolve `hostname` with its own DNS timeout, independent of any HTTP
+ * timeout (Issue #906). Never throws: resolver errors and empty answers are
+ * reported as `nxdomain`, an expired budget as `timeout`.
+ */
+async function resolveHostWithTimeout(hostname, timeoutMs, lookup = ssrf_1.defaultSSRFDnsLookup) {
+    const start = Date.now();
+    let timer;
+    const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), timeoutMs);
+    });
+    try {
+        const outcome = await Promise.race([
+            Promise.resolve()
+                .then(() => lookup(hostname))
+                .then((addresses) => ({ addresses }), (err) => ({ err })),
+            timeout,
+        ]);
+        const durationMs = Date.now() - start;
+        if (outcome === 'timeout') {
+            return {
+                ok: false,
+                kind: 'timeout',
+                error: `DNS lookup for ${hostname} timed out after ${timeoutMs}ms`,
+                durationMs,
+            };
+        }
+        if ('err' in outcome) {
+            const message = outcome.err instanceof Error ? outcome.err.message : String(outcome.err);
+            return { ok: false, kind: 'nxdomain', error: `DNS lookup for ${hostname} failed: ${message}`, durationMs };
+        }
+        if (!Array.isArray(outcome.addresses) || outcome.addresses.length === 0) {
+            return { ok: false, kind: 'nxdomain', error: `DNS lookup for ${hostname} returned no addresses`, durationMs };
+        }
+        return { ok: true, addresses: outcome.addresses, durationMs };
+    }
+    finally {
+        if (timer)
+            clearTimeout(timer);
+    }
+}
+/** Issue #957 — exact hex length of a `hash` memo (32 bytes). */
+exports.MEMO_HASH_HEX_LENGTH = 64;
+/** Maximum length (bytes) of a `text` memo per the Stellar protocol. */
+exports.MEMO_TEXT_MAX_BYTES = 28;
+/**
+ * Classifies a fetchSSRFSafe failure into a stable federation error code.
+ *
+ * NXDOMAIN, truncated responses, and timeouts are surfaced distinctly so
+ * operators can distinguish a missing federation record from a hung lookup.
+ *
+ * @param error The error string returned by fetchSSRFSafe
+ * @param prefix The stage prefix (TOML or FEDERATION)
+ * @returns A stable error code
+ */
+function classifyFetchError(error, prefix) {
+    const lower = (error || '').toLowerCase();
+    if (lower.includes('nxdomain') ||
+        lower.includes('enotfound') ||
+        lower.includes('not found') ||
+        lower.includes('no such host')) {
+        return `${prefix}_NXDOMAIN`;
+    }
+    if (lower.includes('truncat') ||
+        lower.includes('body too large') ||
+        lower.includes('max body') ||
+        lower.includes('exceeded')) {
+        return `${prefix}_TRUNCATED`;
+    }
+    if (lower.includes('timeout') ||
+        lower.includes('timed out') ||
+        lower.includes('etimedout') ||
+        lower.includes('aborted')) {
+        return `${prefix}_TIMEOUT`;
+    }
+    return `${prefix}_FETCH_FAILED`;
+}
+/**
+ * Checks if a string looks like a federation address (user*domain format).
+ *
+ * @param input The string to check
+ * @returns true if the input matches the federation address pattern
+ */
+function isFederationAddress(input) {
+    if (!input || typeof input !== 'string') {
+        return false;
+    }
+    const trimmed = input.trim();
+    const starIndex = trimmed.indexOf('*');
+    if (starIndex <= 0 || starIndex >= trimmed.length - 1) {
+        return false;
+    }
+    // Only one * allowed
+    if (trimmed.indexOf('*', starIndex + 1) !== -1) {
+        return false;
+    }
+    return true;
+}
+/**
+ * Parses a federation address into username and domain.
+ *
+ * @param input The federation address (e.g., "user*domain.com")
+ * @returns Parsed components or null if invalid
+ */
+function parseFederationAddress(input) {
+    if (!input || typeof input !== 'string') {
+        return null;
+    }
+    const trimmed = input.trim();
+    const starIndex = trimmed.indexOf('*');
+    if (starIndex <= 0 || starIndex >= trimmed.length - 1) {
+        return null;
+    }
+    // Only one * allowed
+    if (trimmed.indexOf('*', starIndex + 1) !== -1) {
+        return null;
+    }
+    const username = trimmed.slice(0, starIndex).trim();
+    const domain = trimmed.slice(starIndex + 1).trim();
+    if (!username || !domain) {
+        return null;
+    }
+    return { username, domain };
+}
+/**
+ * Validates a federation username.
+ *
+ * @param username The username to validate
+ * @returns Validation result with errors if any
+ */
+function validateFederationUsername(username) {
+    const errors = [];
+    if (!username) {
+        errors.push('Username cannot be empty');
+        return { valid: false, errors };
+    }
+    if (username.length > MAX_USERNAME_LENGTH) {
+        errors.push(`Username must be at most ${MAX_USERNAME_LENGTH} characters, got: ${username.length}`);
+    }
+    if (!USERNAME_REGEX.test(username)) {
+        errors.push(`Username must contain only alphanumeric characters, hyphens, underscores, or periods`);
+    }
+    return { valid: errors.length === 0, errors };
+}
+/**
+ * Validates a federation domain.
+ *
+ * @param domain The domain to validate
+ * @returns Validation result with errors if any
+ */
+function validateFederationDomain(domain) {
+    const errors = [];
+    if (!domain) {
+        errors.push('Domain cannot be empty');
+        return { valid: false, errors };
+    }
+    // Basic domain format check
+    if (!/^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/.test(domain)) {
+        errors.push(`Invalid domain format: "${domain}"`);
+    }
+    // Check for private/loopback IPs embedded in domain
+    const privatePatterns = [
+        /^localhost$/i,
+        /^127\./,
+        /^10\./,
+        /^172\.(1[6-9]|2\d|3[01])\./,
+        /^192\.168\./,
+        /^169\.254\./,
+        /^::1$/,
+        /^fe80:/i,
+        /^metadata\.google\.internal$/i,
+    ];
+    for (const pattern of privatePatterns) {
+        if (pattern.test(domain)) {
+            errors.push(`Domain targets a blocked address (private IP, loopback, or metadata endpoint): "${domain}"`);
+            break;
+        }
+    }
+    return { valid: errors.length === 0, errors };
+}
+/**
+ * Resolves a federation address to a Stellar G-address.
+ *
+ * Process:
+ *  1. Parse the federation address (user*domain)
+ *  2. Validate username and domain
+ *  3. Fetch https://{domain}/.well-known/stellar.toml
+ *  4. Parse TOML for [[FEDERATION_SERVER]]
+ *  5. Fetch federation server URL with the address
+ *  6. Parse JSON response for account_id
+ *  7. Validate account_id is a valid G-address
+ *
+ * NXDOMAIN, truncated responses, and timeouts are surfaced as stable error
+ * codes (see {@link FederationErrorCode}) and never hang the job.
+ *
+ * DNS resolution and the HTTP request use **separate** timeouts (Issue #906):
+ * each host is first resolved under `dnsTimeoutMs`, and only then is the
+ * request sent under `httpTimeoutMs`. A DNS timeout surfaces as
+ * `TOML_DNS_TIMEOUT` / `FEDERATION_DNS_TIMEOUT`; an HTTP timeout as
+ * `TOML_TIMEOUT` / `FEDERATION_TIMEOUT`.
+ *
+ * @param input The federation address (e.g., "user*domain.com")
+ * @param options Optional DNS/HTTP timeout knobs and resolver override
+ * @returns Resolution result or null on failure
+ */
+async function resolveFederationAddress(input, options = {}) {
+    const startTime = Date.now();
+    const { dnsTimeoutMs, httpTimeoutMs } = resolveFederationTimeouts(options);
+    const dnsLookup = options.dnsLookup ?? ssrf_1.defaultSSRFDnsLookup;
+    /**
+     * Resolve `url`'s host under the DNS budget. On success returns a resolver
+     * pinned to the answer so `fetchSSRFSafe`'s rebinding guard re-uses it
+     * instead of spending (part of) the HTTP budget on a second lookup.
+     */
+    const resolveStageHost = async (url, prefix) => {
+        const hostname = new URL(url).hostname;
+        const dns = await resolveHostWithTimeout(hostname, dnsTimeoutMs, dnsLookup);
+        if (!dns.ok) {
+            const code = (dns.kind === 'timeout' ? `${prefix}_DNS_TIMEOUT` : `${prefix}_NXDOMAIN`);
+            logger_1.logger.warn(`Federation DNS lookup failed for ${hostname}: ${dns.error}`, {
+                component: 'federation',
+                domain: hostname,
+                error: dns.error,
+                code,
+                dnsTimeoutMs,
+                durationMs: dns.durationMs,
+            });
+            return null;
+        }
+        const pinned = dns.addresses;
+        return async () => pinned;
+    };
+    try {
+        // Step 1: Parse the federation address
+        const parsed = parseFederationAddress(input);
+        if (!parsed) {
+            logger_1.logger.warn(`Invalid federation address format: "${input}"`, {
+                component: 'federation',
+                code: 'INVALID_ADDRESS',
+            });
+            return null;
+        }
+        const { username, domain } = parsed;
+        // Step 2: Validate username
+        const usernameValidation = validateFederationUsername(username);
+        if (!usernameValidation.valid) {
+            logger_1.logger.warn(`Invalid federation username: ${usernameValidation.errors.join('; ')}`, {
+                component: 'federation',
+                username,
+                code: 'INVALID_USERNAME',
+            });
+            return null;
+        }
+        // Step 3: Validate domain
+        const domainValidation = validateFederationDomain(domain);
+        if (!domainValidation.valid) {
+            logger_1.logger.warn(`Invalid federation domain: ${domainValidation.errors.join('; ')}`, {
+                component: 'federation',
+                domain,
+                code: 'INVALID_DOMAIN',
+            });
+            return null;
+        }
+        // Step 4: Fetch stellar.toml
+        const tomlUrl = `https://${domain}/.well-known/stellar.toml`;
+        logger_1.logger.debug(`Fetching stellar.toml for federation resolution: ${tomlUrl}`, {
+            component: 'federation',
+            domain,
+        });
+        const tomlLookup = await resolveStageHost(tomlUrl, 'TOML');
+        if (!tomlLookup) {
+            return null;
+        }
+        const tomlResult = await (0, ssrf_1.fetchSSRFSafe)(tomlUrl, {
+            maxBodyBytes: 256 * 1024, // 256 KB
+            timeoutMs: httpTimeoutMs,
+            followRedirects: false,
+            dnsLookup: tomlLookup,
+        });
+        if (!tomlResult.ok) {
+            const error = 'error' in tomlResult ? tomlResult.error : 'unknown error';
+            const code = classifyFetchError(error, 'TOML');
+            logger_1.logger.warn(`Failed to fetch stellar.toml from ${domain}: ${error}`, {
+                component: 'federation',
+                domain,
+                error,
+                code,
+                httpTimeoutMs,
+            });
+            return null;
+        }
+        const tomlContent = await tomlResult.text();
+        // Step 5: Parse TOML for federation server
+        const federationServer = parseFederationServerFromToml(tomlContent);
+        if (!federationServer) {
+            logger_1.logger.warn(`No [[FEDERATION_SERVER]] found in stellar.toml for ${domain}`, {
+                component: 'federation',
+                domain,
+                code: 'NO_FEDERATION_SERVER',
+            });
+            return null;
+        }
+        // Step 6: Fetch federation server
+        const federationUrl = new URL(federationServer.forward_url);
+        federationUrl.searchParams.set('type', 'name');
+        // SEP-0002 names the lookup parameter `q`; `addr` is kept for older servers.
+        federationUrl.searchParams.set('q', input.trim());
+        federationUrl.searchParams.set('addr', input.trim());
+        const federationLookup = await resolveStageHost(federationUrl.toString(), 'FEDERATION');
+        if (!federationLookup) {
+            return null;
+        }
+        const federationResult = await (0, ssrf_1.fetchSSRFSafe)(federationUrl.toString(), {
+            maxBodyBytes: MAX_FEDERATION_BODY_BYTES,
+            timeoutMs: httpTimeoutMs,
+            followRedirects: true,
+            maxRedirects: 3,
+            dnsLookup: federationLookup,
+        });
+        if (!federationResult.ok) {
+            const error = 'error' in federationResult ? federationResult.error : 'unknown error';
+            const code = classifyFetchError(error, 'FEDERATION');
+            logger_1.logger.warn(`Federation fetch failed for ${input}: ${error}`, {
+                component: 'federation',
+                domain,
+                error,
+                code,
+                httpTimeoutMs,
+            });
+            return null;
+        }
+        const body = await federationResult.text();
+        let json;
+        try {
+            json = JSON.parse(body);
+        }
+        catch {
+            logger_1.logger.warn(`Federation response for ${input} was not valid JSON`, {
+                component: 'federation',
+                domain,
+                code: 'FEDERATION_FETCH_FAILED',
+            });
+            return null;
+        }
+        const accountId = json && typeof json === 'object' && 'account_id' in json
+            ? json.account_id
+            : undefined;
+        if (typeof accountId !== 'string' || !(0, checks_1.isValidStellarAddress)(accountId)) {
+            logger_1.logger.warn(`Federation response for ${input} did not contain a valid account_id`, {
+                component: 'federation',
+                domain,
+                code: 'INVALID_ACCOUNT_ID',
+            });
+            return null;
+        }
+        const rawMemoType = json && typeof json === 'object' && 'memo_type' in json
+            ? json.memo_type
+            : undefined;
+        const rawMemo = json && typeof json === 'object' && 'memo' in json
+            ? json.memo
+            : undefined;
+        // Validate memo fields when the server returned a memo_type. A memo_type
+        // without a compatible memo value is a non-conformant server response —
+        // attaching a malformed memo to a Stellar transaction silently breaks
+        // payment routing.
+        if (rawMemoType !== undefined && rawMemoType !== null) {
+            const memoValidation = validateMemo(rawMemoType, rawMemo);
+            if (!memoValidation.valid) {
+                logger_1.logger.warn(`Federation response for ${input} has invalid memo: ${memoValidation.reason}`, {
+                    component: 'federation',
+                    domain,
+                    code: memoValidation.code,
+                });
+                return null;
+            }
+        }
+        const resolution = { gAddress: accountId, memoRequired: false };
+        if (typeof rawMemoType === 'string' &&
+            (rawMemoType === 'text' || rawMemoType === 'id' || rawMemoType === 'hash')) {
+            resolution.memoType = rawMemoType;
+            resolution.memoRequired = true;
+        }
+        if (typeof rawMemo === 'string' && rawMemo.trim() !== '') {
+            resolution.memo = rawMemo.trim();
+        }
+        logger_1.logger.debug(`Resolved federation address ${input} in ${Date.now() - startTime}ms`, {
+            component: 'federation',
+            domain,
+        });
+        return resolution;
+    }
+    catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        logger_1.logger.warn(`Federation resolution error for "${input}": ${message}`, {
+            component: 'federation',
+        });
+        return null;
+    }
+}
+// ---------------------------------------------------------------------------
+// Memo validation
+// ---------------------------------------------------------------------------
+/**
+ * Validates the `memo_type` and `memo` fields returned by a federation server.
+ *
+ * SEP-0002 defines three memo types:
+ * - `text`  — UTF-8 string, at most 28 bytes.
+ * - `id`    — unsigned 64-bit integer sent as a decimal string.
+ * - `hash`  — 32-byte value encoded as exactly 64 lowercase hex characters.
+ *
+ * Rules enforced here:
+ * 1. `memo_type` must be one of `text`, `id`, or `hash` (case-sensitive).
+ * 2. When `memo_type` is present, `memo` must also be present and non-empty
+ *    (a federation server that returns a type but no value is non-conformant;
+ *    attaching an empty memo to a transaction has no effect and breaks routing).
+ * 3. `id` memos must be a string of decimal digits only, representable as a
+ *    64-bit unsigned integer (0 – 18446744073709551615).
+ * 4. `hash` memos must be exactly 64 lowercase hex characters.
+ * 5. `text` memos must not exceed 28 bytes when encoded as UTF-8.
+ *
+ * Returns `{ valid: true, memoType, memo }` on success, or
+ * `{ valid: false, code, reason }` on failure.
+ */
+function validateMemo(memoType, memo) {
+    // No memo at all — valid (memo is optional in federation responses).
+    if (memoType === undefined || memoType === null) {
+        // If memo is somehow present without a type, ignore it (non-standard server).
+        return { valid: true, memoType: undefined, memo: undefined };
+    }
+    if (typeof memoType !== 'string' || (memoType !== 'text' && memoType !== 'id' && memoType !== 'hash')) {
+        return {
+            valid: false,
+            code: 'MEMO_TYPE_MISMATCH',
+            reason: `Unrecognized memo_type "${String(memoType)}": must be "text", "id", or "hash".`,
+        };
+    }
+    // memo_type is present — memo value is required.
+    if (memo === undefined || memo === null || (typeof memo === 'string' && memo.trim() === '')) {
+        return {
+            valid: false,
+            code: 'MEMO_REQUIRED',
+            reason: `Federation response includes memo_type "${memoType}" but omits the memo value. The destination account requires a memo; attach memo_type "${memoType}" to your payment transaction.`,
+        };
+    }
+    if (typeof memo !== 'string') {
+        return {
+            valid: false,
+            code: 'MEMO_TYPE_MISMATCH',
+            reason: `memo must be a string, got ${typeof memo}.`,
+        };
+    }
+    const memoStr = memo.trim();
+    if (memoType === 'id') {
+        // Must be a non-negative integer string in [0, 2^64 - 1].
+        if (!/^\d+$/.test(memoStr)) {
+            return {
+                valid: false,
+                code: 'MEMO_TYPE_MISMATCH',
+                reason: `memo_type is "id" but memo "${memoStr}" is not a decimal integer string.`,
+            };
+        }
+        if (BigInt(memoStr) > 18446744073709551615n) {
+            return {
+                valid: false,
+                code: 'MEMO_TYPE_MISMATCH',
+                reason: `memo_type is "id" but memo value ${memoStr} exceeds the maximum unsigned 64-bit integer (18446744073709551615).`,
+            };
+        }
+    }
+    if (memoType === 'hash') {
+        // Issue #957: distinguish encoding errors from length errors so operators
+        // can tell a base64/garbled memo apart from a truncated or padded one.
+        // Both map to the stable MEMO_TYPE_MISMATCH code. The memo value is not
+        // echoed back (it may be a routing secret) — only its length.
+        if (!/^[0-9a-f]+$/i.test(memoStr)) {
+            return {
+                valid: false,
+                code: 'MEMO_TYPE_MISMATCH',
+                reason: `memo_type is "hash" but memo is not hex-encoded (length ${memoStr.length}); expected exactly ${exports.MEMO_HASH_HEX_LENGTH} hex characters (32 bytes).`,
+            };
+        }
+        if (memoStr.length !== exports.MEMO_HASH_HEX_LENGTH) {
+            return {
+                valid: false,
+                code: 'MEMO_TYPE_MISMATCH',
+                reason: `memo_type is "hash" but memo has invalid length ${memoStr.length}; expected exactly ${exports.MEMO_HASH_HEX_LENGTH} hex characters (32 bytes).`,
+            };
+        }
+    }
+    if (memoType === 'text') {
+        const byteLength = Buffer.byteLength(memoStr, 'utf8');
+        if (byteLength > exports.MEMO_TEXT_MAX_BYTES) {
+            return {
+                valid: false,
+                code: 'MEMO_TYPE_MISMATCH',
+                reason: `memo_type is "text" but memo is ${byteLength} bytes, exceeding the 28-byte UTF-8 limit.`,
+            };
+        }
+    }
+    return { valid: true, memoType, memo: memoStr };
+}
+/**
+ * Parses the federation server URL from stellar.toml content: the standard
+ * top-level `FEDERATION_SERVER` key (SEP-0001), or a `[[FEDERATION_SERVER]]`
+ * table with `forward_url`.
+ *
+ * @param tomlContent Raw stellar.toml text
+ * @returns The federation server descriptor or null if not found
+ */
+function parseFederationServerFromToml(tomlContent) {
+    if (!tomlContent || typeof tomlContent !== 'string') {
+        return null;
+    }
+    const lines = tomlContent.split(/\r?\n/);
+    let inFederationSection = false;
+    let inTopLevel = true;
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) {
+            continue;
+        }
+        if (line.startsWith('[')) {
+            inTopLevel = false;
+            inFederationSection = /^\[\[?\s*FEDERATION_SERVER\s*\]?\]?$/i.test(line);
+            continue;
+        }
+        // SEP-0001 form: a top-level `FEDERATION_SERVER = "https://…"` key.
+        if (inTopLevel) {
+            const topLevel = /^FEDERATION_SERVER\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$/.exec(line);
+            if (topLevel)
+                return { forward_url: topLevel[1] ?? topLevel[2] };
+            continue;
+        }
+        if (!inFederationSection) {
+            continue;
+        }
+        const match = /^forward_url\s*=\s*"([^"]+)"\s*$/i.exec(line);
+        if (match) {
+            return { forward_url: match[1] };
+        }
+    }
+    return null;
+}
+
+
+/***/ }),
+
+/***/ 8628:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+/**
+ * Ledger freshness guard (Issue #107).
+ *
+ * Detects when a Horizon node is serving stale data by comparing the
+ * latest ingested ledger sequence reported by the Horizon root endpoint
+ * against the current wall-clock time and a configurable max-lag threshold.
+ *
+ * Chosen approach: Horizon root endpoint (`GET /`)
+ * ─────────────────────────────────────────────────
+ * Horizon exposes `core_latest_ledger`, `history_latest_ledger`, and
+ * `history_latest_ledger_closed_at` on its root endpoint. We compare
+ * `history_latest_ledger_closed_at` (an ISO-8601 timestamp) to the
+ * current wall-clock time. If the gap exceeds `max_ledger_lag_seconds`
+ * the guard fires.
+ *
+ * Why NOT account `last_modified_ledger`:
+ * - That field only reflects when the specific account last changed, not
+ *   whether Horizon is generally up to date. An inactive account could
+ *   have a very old last_modified_ledger even on a perfectly fresh Horizon.
+ * - The root endpoint gives a single authoritative freshness signal for
+ *   the whole node, regardless of which account is being checked.
+ *
+ * Unknown outcomes (fetch error, missing/unparseable timestamp, clock skew) fail
+ * closed: `fresh: false` with a stable `reason` (FRESHNESS_REASONS).
+ * Default behaviour: warn (not fail) when stale. Set
+ * `ledger_freshness_fail_on_stale: true` to hard-fail.
+ * The guard is opt-in: disabled by default to preserve backward
+ * compatibility. Set `check_ledger_freshness: true` to enable.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.FRESHNESS_REASONS = void 0;
+exports.fetchHorizonRoot = fetchHorizonRoot;
+exports.checkLedgerFreshness = checkLedgerFreshness;
+exports.isFresh = isFresh;
+exports.freshnessRemainingMs = freshnessRemainingMs;
+const logger_1 = __nccwpck_require__(86999);
+const metrics_1 = __nccwpck_require__(35670);
+const proxy_1 = __nccwpck_require__(28903);
+/** Stable, documented reasons a freshness check did not pass (docs/TROUBLESHOOTING.md). */
+exports.FRESHNESS_REASONS = [
+    'fetch_failed',
+    'missing_closed_at',
+    'unparseable_closed_at',
+    'clock_skew',
+    'stale',
+];
+const DEFAULT_MAX_LAG_SECONDS = 60;
+const DEFAULT_TIMEOUT_MS = 10_000;
+/**
+ * Fetch the Horizon root endpoint and return the raw response object.
+ * Throws a typed error on network failure or non-2xx status.
+ */
+async function fetchHorizonRoot(horizonUrl, options = {}) {
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const fetch = options.fetchFn ?? (0, proxy_1.resolveOutboundFetch)();
+    const url = horizonUrl.trim().replace(/\/+$/, '') + '/';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(url, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+        });
+        if (!response.ok) {
+            throw new Error(`Horizon root endpoint returned HTTP ${response.status}`);
+        }
+        return (await response.json());
+    }
+    catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+            throw new Error(`Horizon root endpoint timed out after ${timeoutMs}ms`);
+        }
+        throw error;
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+/**
+ * Check whether a Horizon node is serving sufficiently fresh data.
+ *
+ * Returns a FreshnessCheckResult describing the outcome without throwing —
+ * callers decide how to surface the result (warn vs. fail).
+ */
+async function checkLedgerFreshness(horizonUrl, options = {}) {
+    const maxLagSeconds = options.maxLagSeconds ?? DEFAULT_MAX_LAG_SECONDS;
+    const clockSkewToleranceSeconds = options.clockSkewToleranceSeconds ?? 30;
+    let root;
+    try {
+        root = await fetchHorizonRoot(horizonUrl, {
+            timeoutMs: options.timeoutMs,
+            fetchFn: options.fetchFn,
+        });
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : 'unknown error';
+        logger_1.logger.debug('Ledger freshness check: failed to fetch Horizon root', {
+            component: 'freshness',
+            horizonUrl,
+            error: message,
+        });
+        metrics_1.globalMetrics.recordMetric('freshness_check_failed', 1, 'count');
+        metrics_1.globalMetrics.incrementCounter('freshness_check_failed');
+        return {
+            fresh: false, // fail closed: an unreadable freshness signal is not proof of fresh data
+            reason: 'fetch_failed',
+            lagSeconds: null,
+            latestLedger: null,
+            message: `Could not fetch Horizon root for freshness check: ${message}. Failing closed.`,
+            status: 'unknown',
+        };
+    }
+    const latestLedger = root.history_latest_ledger ?? null;
+    const closedAtRaw = root.history_latest_ledger_closed_at;
+    if (!closedAtRaw) {
+        logger_1.logger.debug('Ledger freshness check: history_latest_ledger_closed_at missing from root', {
+            component: 'freshness',
+            horizonUrl,
+            latestLedger,
+        });
+        metrics_1.globalMetrics.recordMetric('freshness_check_unknown', 1, 'count');
+        return {
+            fresh: false,
+            reason: 'missing_closed_at',
+            lagSeconds: null,
+            latestLedger,
+            message: 'Horizon root did not include history_latest_ledger_closed_at; freshness unknown. Failing closed.',
+            status: 'unknown',
+        };
+    }
+    const closedAtMs = Date.parse(closedAtRaw);
+    if (Number.isNaN(closedAtMs)) {
+        logger_1.logger.debug('Ledger freshness check: could not parse history_latest_ledger_closed_at', {
+            component: 'freshness',
+            horizonUrl,
+            latestLedger,
+        });
+        metrics_1.globalMetrics.recordMetric('freshness_check_unknown', 1, 'count');
+        return {
+            fresh: false,
+            reason: 'unparseable_closed_at',
+            lagSeconds: null,
+            latestLedger,
+            message: `Horizon root history_latest_ledger_closed_at ("${closedAtRaw}") could not be parsed; freshness unknown. Failing closed.`,
+            status: 'unknown',
+        };
+    }
+    const signedLagSeconds = (Date.now() - closedAtMs) / 1000;
+    if (signedLagSeconds < -clockSkewToleranceSeconds) {
+        metrics_1.globalMetrics.incrementCounter('freshness_clock_skew_unknown');
+        return {
+            fresh: false,
+            reason: 'clock_skew',
+            lagSeconds: signedLagSeconds,
+            latestLedger,
+            message: `Horizon ledger close time is ${Math.abs(signedLagSeconds).toFixed(1)}s in the future, exceeding the allowed clock-skew tolerance of ${clockSkewToleranceSeconds}s. Freshness is unknown; failing closed.`,
+            status: 'unknown',
+        };
+    }
+    const lagSeconds = Math.max(0, signedLagSeconds);
+    metrics_1.globalMetrics.recordMetric('freshness_lag_seconds', lagSeconds, 'seconds');
+    if (latestLedger !== null) {
+        metrics_1.globalMetrics.recordMetric('freshness_latest_ledger', latestLedger, 'ledger');
+    }
+    logger_1.logger.debug('Ledger freshness check result', {
+        component: 'freshness',
+        horizonUrl,
+        latestLedger,
+        lagSeconds,
+        maxLagSeconds,
+        stale: lagSeconds > maxLagSeconds,
+    });
+    if (lagSeconds > maxLagSeconds) {
+        metrics_1.globalMetrics.incrementCounter('freshness_stale_count');
+        return {
+            fresh: false,
+            reason: 'stale',
+            lagSeconds,
+            latestLedger,
+            message: `Horizon appears stale: latest ledger was closed ${lagSeconds.toFixed(1)}s ago (threshold: ${maxLagSeconds}s). ` +
+                `Latest ledger sequence: ${latestLedger ?? 'unknown'}. ` +
+                `This may indicate a lagging Horizon node. Results may not reflect the current network state.`,
+            status: 'stale',
+        };
+    }
+    metrics_1.globalMetrics.incrementCounter('freshness_ok_count');
+    return {
+        fresh: true,
+        lagSeconds,
+        latestLedger,
+        message: `Horizon is fresh: latest ledger closed ${lagSeconds.toFixed(1)}s ago (threshold: ${maxLagSeconds}s, ledger #${latestLedger ?? 'unknown'}).`,
+        status: 'ok',
+    };
+}
+function stampAgeMs(stamp, nowMs) {
+    if (!stamp || !Number.isFinite(stamp.cachedAt) || !Number.isFinite(stamp.ttlMs) || stamp.ttlMs < 0) {
+        return null;
+    }
+    const age = nowMs - stamp.cachedAt;
+    // Backward clock skew must never read as "fresh forever".
+    if (!Number.isFinite(age) || age < 0) {
+        return null;
+    }
+    return age;
+}
+/**
+ * True when a cached payload is still within its TTL.
+ * Boundary-exact (`age === ttlMs`), expired, skewed and malformed stamps
+ * are all stale so Wave rechecks always refetch instead of trusting them.
+ */
+function isFresh(stamp, nowMs) {
+    const age = stampAgeMs(stamp, nowMs);
+    return age !== null && age < stamp.ttlMs;
+}
+/**
+ * Milliseconds of TTL remaining, clamped to zero for stale, skewed or
+ * malformed stamps.
+ */
+function freshnessRemainingMs(stamp, nowMs) {
+    const age = stampAgeMs(stamp, nowMs);
+    if (age === null) {
+        return 0;
+    }
+    return Math.max(0, stamp.ttlMs - age);
+}
+
+
+/***/ }),
+
 /***/ 9164:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -62599,7 +63747,9 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ALL_WALLET_LABELS = exports.RETRY_AFTER_JITTER_PERCENT = exports.DEFAULT_RETRY_MAX_TOTAL_WAIT_MS = exports.DEFAULT_RETRY_MAX_DELAY_MS = exports.DEFAULT_NEGATIVE_CACHE_TTL_MS = exports.HorizonCircuitOpenError = exports.HorizonPinMismatchError = exports.HorizonTlsError = exports.HorizonRateLimitError = exports.HorizonError = void 0;
 exports.isCircuitOpenError = isCircuitOpenError;
+exports.parsePinFingerprint = parsePinFingerprint;
 exports.checkCertificatePin = checkCertificatePin;
+exports.resolveHorizonFetch = resolveHorizonFetch;
 exports.normalizeHorizonUrl = normalizeHorizonUrl;
 exports.displayHorizonUrl = displayHorizonUrl;
 exports.isRetryableStatus = isRetryableStatus;
@@ -62627,6 +63777,7 @@ exports.fetchNetworkPassphrase = fetchNetworkPassphrase;
 exports.isFriendbotAllowed = isFriendbotAllowed;
 exports.isTestnetHorizon = isTestnetHorizon;
 exports.callFriendbot = callFriendbot;
+const https = __importStar(__nccwpck_require__(65692));
 const tls = __importStar(__nccwpck_require__(64756));
 const crypto = __importStar(__nccwpck_require__(76982));
 const cache_1 = __nccwpck_require__(97377);
@@ -62638,6 +63789,8 @@ const resilience_1 = __nccwpck_require__(12334);
 const validation_1 = __nccwpck_require__(24344);
 const tracing_1 = __nccwpck_require__(77145);
 class HorizonError extends Error {
+    statusCode;
+    retryable;
     constructor(message, statusCode, retryable = false) {
         super((0, proxy_1.redactProxyCredentials)(message));
         this.statusCode = statusCode;
@@ -62647,6 +63800,7 @@ class HorizonError extends Error {
 }
 exports.HorizonError = HorizonError;
 class HorizonRateLimitError extends HorizonError {
+    retryAfterMs;
     constructor(message, retryAfterMs) {
         super(message, 429, true);
         this.retryAfterMs = retryAfterMs;
@@ -62655,6 +63809,7 @@ class HorizonRateLimitError extends HorizonError {
 }
 exports.HorizonRateLimitError = HorizonRateLimitError;
 class HorizonTlsError extends HorizonError {
+    originalCode;
     constructor(message, originalCode) {
         super(message, 0, false);
         this.originalCode = originalCode;
@@ -62667,6 +63822,8 @@ exports.HorizonTlsError = HorizonTlsError;
  * configured `horizon_pin_fingerprint` value (Issue #303).
  */
 class HorizonPinMismatchError extends HorizonError {
+    expectedFingerprint;
+    actualFingerprint;
     constructor(message, expectedFingerprint, actualFingerprint) {
         super(message, 0, false);
         this.expectedFingerprint = expectedFingerprint;
@@ -62689,6 +63846,11 @@ exports.HorizonPinMismatchError = HorizonPinMismatchError;
  * working unchanged.
  */
 class HorizonCircuitOpenError extends HorizonError {
+    /**
+     * Issue #920: milliseconds until the breaker admits another probe, copied
+     * from the underlying `CircuitOpenError` when known.
+     */
+    remainingCooldownMs;
     constructor(message, remainingCooldownMs) {
         super(message, 0, false);
         this.name = "HorizonCircuitOpenError";
@@ -62740,6 +63902,40 @@ function tlsErrorCode(error) {
     return undefined;
 }
 /**
+ * Compare a DER certificate with the configured SHA-256 pin. Returns the error
+ * to raise on mismatch, or `undefined` when they match.
+ */
+function comparePinnedCertificate(rawCertificate, expectedFingerprint) {
+    const normalizedExpected = expectedFingerprint.toUpperCase().replace(/\s/g, '');
+    const normalizedActual = crypto
+        .createHash('sha256')
+        .update(rawCertificate)
+        .digest('hex')
+        .toUpperCase()
+        .match(/.{2}/g)
+        .join(':');
+    // Compare separator-insensitively: operators paste fingerprints with
+    // colons, spaces or nothing between octets.
+    if (normalizedActual.replace(/:/g, '') === normalizedExpected.replace(/:/g, '')) {
+        return undefined;
+    }
+    return new HorizonPinMismatchError(`TLS certificate fingerprint mismatch for Horizon endpoint. ` +
+        `Expected: ${normalizedExpected}, Got: ${normalizedActual}. ` +
+        `The Horizon host certificate may have changed — update horizon_pin_fingerprint or investigate MITM.`, normalizedExpected, normalizedActual);
+}
+/**
+ * Validate `horizon_pin_fingerprint`. Returns the trimmed value ('' disables
+ * pinning) and throws when it is not a SHA-256 fingerprint, so a typo fails
+ * before any request instead of being reported as a MITM.
+ */
+function parsePinFingerprint(raw) {
+    const value = (raw ?? '').trim();
+    if (value && !/^[0-9a-f]{64}$/i.test(value.replace(/[\s:]/g, ''))) {
+        throw new Error('Invalid horizon_pin_fingerprint: expected a SHA-256 fingerprint of 64 hex digits, optionally separated by colons.');
+    }
+    return value;
+}
+/**
  * Verify the TLS certificate fingerprint of a Horizon endpoint against an
  * expected SHA-256 fingerprint (Issue #303).
  *
@@ -62762,7 +63958,6 @@ async function checkCertificatePin(horizonUrl, expectedFingerprint) {
     }
     const host = parsed.hostname;
     const port = parseInt(parsed.port || '443', 10);
-    const normalizedExpected = expectedFingerprint.toUpperCase().replace(/\s/g, '');
     return new Promise((resolve, reject) => {
         // NOTE: chain validation is intentionally disabled here. The configured
         // SHA-256 fingerprint IS the trust anchor for this probe: connecting only
@@ -62778,23 +63973,9 @@ async function checkCertificatePin(horizonUrl, expectedFingerprint) {
                     reject(new HorizonTlsError('Could not retrieve server certificate for fingerprint check.'));
                     return;
                 }
-                // Compute SHA-256 fingerprint over the raw DER-encoded certificate
-                const fingerprint = crypto
-                    .createHash('sha256')
-                    .update(cert.raw)
-                    .digest('hex')
-                    .toUpperCase()
-                    .match(/.{2}/g)
-                    .join(':');
-                const normalizedActual = fingerprint.toUpperCase().replace(/\s/g, '');
-                // Compare separator-insensitively: operators paste fingerprints with
-                // colons, spaces or nothing between octets.
-                const comparableActual = normalizedActual.replace(/:/g, '');
-                const comparableExpected = normalizedExpected.replace(/:/g, '');
-                if (comparableActual !== comparableExpected) {
-                    reject(new HorizonPinMismatchError(`TLS certificate fingerprint mismatch for Horizon endpoint. ` +
-                        `Expected: ${normalizedExpected}, Got: ${normalizedActual}. ` +
-                        `The Horizon host certificate may have changed — update horizon_pin_fingerprint or investigate MITM.`, normalizedExpected, normalizedActual));
+                const mismatch = comparePinnedCertificate(cert.raw, expectedFingerprint);
+                if (mismatch) {
+                    reject(mismatch);
                     return;
                 }
                 resolve();
@@ -62815,13 +63996,68 @@ async function checkCertificatePin(horizonUrl, expectedFingerprint) {
         });
     });
 }
-const DEFAULT_TIMEOUT_MS = 15000;
+/**
+ * Build a fetch that enforces the certificate pin on the TLS socket that
+ * carries the request (Issue #1080).
+ *
+ * The check runs inside the handshake of the real connection, before any HTTP
+ * bytes are sent, rather than on a separate `checkCertificatePin` probe: a probe
+ * could see a different certificate than the request, and would bypass
+ * HTTPS_PROXY. Standard WebPKI validation still applies on top of the pin.
+ * Plain-HTTP endpoints and redirects are refused because they cannot be pinned.
+ */
+function createPinnedFetch(pinFingerprint) {
+    const expected = parsePinFingerprint(pinFingerprint);
+    return async (url, init) => {
+        const targetUrl = typeof url === 'string' ? url : url.url;
+        if (new URL(targetUrl).protocol !== 'https:') {
+            throw new HorizonPinMismatchError('horizon_pin_fingerprint is set but the Horizon endpoint is not HTTPS, so its certificate cannot be verified. Use an https:// URL or clear the pin.', expected, '');
+        }
+        let pinError;
+        const checkServerIdentity = (host, cert) => {
+            pinError = comparePinnedCertificate(cert.raw, expected);
+            return pinError ?? tls.checkServerIdentity(host, cert);
+        };
+        // One agent per request: no pooled socket or resumed TLS session can skip
+        // the identity check. rejectUnauthorized is explicit because Node skips the
+        // identity check for an untrusted chain, so NODE_TLS_REJECT_UNAUTHORIZED=0
+        // would otherwise disable the pin. Private CAs: use NODE_EXTRA_CA_CERTS.
+        const proxyAgent = (0, proxy_1.createProxyAgent)(targetUrl);
+        let agent;
+        if (proxyAgent) {
+            // Set on the agent's request options, not its constructor options, which
+            // would apply the pin to an https:// proxy instead of to Horizon.
+            Object.assign(proxyAgent.options, { checkServerIdentity, rejectUnauthorized: true });
+            agent = proxyAgent;
+        }
+        else {
+            agent = new https.Agent({ checkServerIdentity, rejectUnauthorized: true, maxCachedSessions: 0 });
+        }
+        const { default: fetch } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(26705)));
+        try {
+            return await fetch(url, { ...init, agent, redirect: 'error' });
+        }
+        catch (error) {
+            throw pinError ?? error;
+        }
+    };
+}
+/**
+ * Transport for Horizon requests: pinned when a pin is configured, through the
+ * proxy when one is configured, plain `node-fetch` otherwise.
+ */
+async function resolveHorizonFetch(pinFingerprint) {
+    if (pinFingerprint?.trim())
+        return createPinnedFetch(pinFingerprint);
+    return (0, proxy_1.createProxiedFetch)() ?? (await Promise.resolve().then(() => __importStar(__nccwpck_require__(26705)))).default;
+}
+const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RETRIES = 3;
-const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
-const DEFAULT_CACHE_TTL_MS = 60000;
-exports.DEFAULT_NEGATIVE_CACHE_TTL_MS = 15000;
-exports.DEFAULT_RETRY_MAX_DELAY_MS = 30000;
-exports.DEFAULT_RETRY_MAX_TOTAL_WAIT_MS = 120000;
+const DEFAULT_RETRY_BASE_DELAY_MS = 1_000;
+const DEFAULT_CACHE_TTL_MS = 60_000;
+exports.DEFAULT_NEGATIVE_CACHE_TTL_MS = 15_000;
+exports.DEFAULT_RETRY_MAX_DELAY_MS = 30_000;
+exports.DEFAULT_RETRY_MAX_TOTAL_WAIT_MS = 120_000;
 exports.RETRY_AFTER_JITTER_PERCENT = 10;
 function normalizeHorizonUrl(baseUrl) {
     const trimmed = baseUrl.trim();
@@ -63380,7 +64616,7 @@ async function fetchAccountOnce(fetch, targetHorizonUrl, stellarAddress, timeout
     throw lastError ?? new HorizonError('Horizon request failed after retries', 0, true);
 }
 async function fetchAccount(horizonUrl, stellarAddress, options = {}) {
-    const fetch = options.fetchFn ?? (await Promise.resolve().then(() => __importStar(__nccwpck_require__(26705)))).default;
+    const fetch = options.fetchFn ?? (await resolveHorizonFetch(options.pinFingerprint));
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     const retryBaseDelayMs = options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
@@ -63496,6 +64732,10 @@ async function fetchAccount(horizonUrl, stellarAddress, options = {}) {
                 }
                 throw error;
             }
+            // Issue #1080: a pin mismatch may be a MITM. Never mask it by failing over.
+            if (error instanceof HorizonPinMismatchError) {
+                throw error;
+            }
         }
         else {
             throw error;
@@ -63606,6 +64846,9 @@ async function fetchHomeDomainIssuerAccount(horizonUrl, assetIssuer, options = {
         return await fetchAccount(horizonUrl, issuer, options);
     }
     catch (error) {
+        // Issue #1080: a pin mismatch must fail the run, not read as "no issuer data".
+        if (error instanceof HorizonPinMismatchError)
+            throw error;
         logger_1.logger.debug('Home domain issuer account unavailable', {
             component: 'horizon',
             assetIssuer: issuer,
@@ -63615,8 +64858,8 @@ async function fetchHomeDomainIssuerAccount(horizonUrl, assetIssuer, options = {
         return null;
     }
 }
-const DEFAULT_WAIT_TIMEOUT_MS = 120000;
-const DEFAULT_POLL_INTERVAL_MS = 5000;
+const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
+const DEFAULT_POLL_INTERVAL_MS = 5_000;
 /**
  * Poll Horizon for an account until it becomes funded or the timeout budget
  * is exhausted. Only Horizon 404 ("not found") responses are treated as
@@ -63774,7 +65017,7 @@ async function fetchClaimableBalanceCount(horizonUrl, stellarAddress, fetchFn, t
         return 0;
     }
     const url = `${normalized}/claimable_balances?claimant=${encodeURIComponent(stellarAddress)}&limit=5`;
-    const fetcher = fetchFn ?? (await Promise.resolve().then(() => __importStar(__nccwpck_require__(26705)))).default;
+    const fetcher = fetchFn ?? (await resolveHorizonFetch());
     try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -64001,7 +65244,7 @@ async function applyReadyLabels(octokit, owner, repo, issueNumber, input) {
  * Fetch the Stellar network passphrase from a Horizon root endpoint.
  */
 async function fetchNetworkPassphrase(horizonUrl, options = {}) {
-    const fetchImpl = options.fetchFn ?? (await Promise.resolve().then(() => __importStar(__nccwpck_require__(26705)))).default;
+    const fetchImpl = options.fetchFn ?? (await resolveHorizonFetch(options.pinFingerprint));
     const timeoutMs = options.timeoutMs || 15000;
     const maxRetries = options.maxRetries ?? 3;
     let attempt = 0;
@@ -64038,7 +65281,7 @@ async function fetchNetworkPassphrase(horizonUrl, options = {}) {
     }
     throw new Error(`Unable to fetch network passphrase from ${normalizedUrl}`);
 }
-const DEFAULT_FRIENDBOT_TIMEOUT_MS = 15000;
+const DEFAULT_FRIENDBOT_TIMEOUT_MS = 15_000;
 const ALLOWED_FRIENDBOT_HOSTS = new Set([
     'friendbot.stellar.org',
     'friendbot-testnet.stellar.org',
@@ -64144,8 +65387,7 @@ async function callFriendbot(stellarAddress, options, horizonUrl) {
     }
     // Add address parameter
     const urlWithParam = `${parsedFriendbot.origin}${parsedFriendbot.pathname}?addr=${encodeURIComponent(stellarAddress)}`;
-    const fetch = fetchFn ?? (globalThis.fetch
-        ?? (await Promise.resolve().then(() => __importStar(__nccwpck_require__(26705)))).default);
+    const fetch = fetchFn ?? (0, proxy_1.resolveOutboundFetch)();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -64991,6 +66233,10 @@ const fs = __importStar(__nccwpck_require__(79896));
 const path = __importStar(__nccwpck_require__(16928));
 const checks_1 = __nccwpck_require__(42122);
 const horizon_1 = __nccwpck_require__(9164);
+const freshness_1 = __nccwpck_require__(8628);
+const pluginLoader_1 = __nccwpck_require__(2259);
+const pluginRunner_1 = __nccwpck_require__(49050);
+const corePlugins_1 = __nccwpck_require__(74098);
 const comment_1 = __nccwpck_require__(62246);
 const assets_1 = __nccwpck_require__(25462);
 const batch_1 = __nccwpck_require__(92983);
@@ -65015,6 +66261,9 @@ const validation_1 = __nccwpck_require__(24344);
 const configReader_1 = __nccwpck_require__(6094);
 const resilience_1 = __nccwpck_require__(12334);
 const toml_1 = __nccwpck_require__(65887);
+const roster_1 = __nccwpck_require__(16260);
+const federation_1 = __nccwpck_require__(74758);
+const webhook_1 = __nccwpck_require__(28378);
 exports.VALID_POSTING_MODES = ['post', 'dry-run', 'off'];
 const VALID_COMMENT_THREADING_MODES = ['sticky', 'new', 'reply'];
 /** Emit legacy input migration guidance once for the current action run. */
@@ -65383,7 +66632,8 @@ async function run() {
     const assetIssuer = core.getInput('asset_issuer') ||
         'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
     const minXlmReserveRaw = core.getInput('min_xlm_reserve') || '1.5';
-    const stellarAddress = core.getInput('stellar_address_input').trim();
+    // Reassigned below once the roster / federation sources are resolved.
+    let stellarAddress = core.getInput('stellar_address_input').trim();
     const failOnMissing = (0, inputs_1.parseBooleanInput)(core.getInput('fail_on_missing'), true);
     const debugMode = (0, inputs_1.parseBooleanInput)(core.getInput('debug_mode'), false);
     const horizonTimeoutMs = (0, inputs_1.parseNumberInput)(core.getInput('horizon_timeout_ms'), 15000, {
@@ -65402,9 +66652,15 @@ async function run() {
         : horizonUrlFallback
             ? [horizonUrlFallback]
             : [];
+    // Issue #1080: malformed pins are rejected before any Horizon traffic.
+    const horizonPinFingerprint = (0, horizon_1.parsePinFingerprint)(core.getInput('horizon_pin_fingerprint'));
+    // Ledger freshness guard (Issue #1078).
+    const ledgerFreshnessEnabled = (0, inputs_1.parseBooleanInput)(core.getInput('check_ledger_freshness'), false);
+    const maxLedgerLagSeconds = (0, inputs_1.parseNumberInput)(core.getInput('max_ledger_lag_seconds'), 60, { min: 1 });
+    const ledgerFreshnessFailOnStale = (0, inputs_1.parseBooleanInput)(core.getInput('ledger_freshness_fail_on_stale'), false);
     const horizonCacheTtlMs = (0, inputs_1.parseNumberInput)(core.getInput('horizon_cache_ttl_ms'), 60000, {
         min: 0,
-        max: 3600000,
+        max: 3_600_000,
     });
     const horizonMaxRequests = (0, inputs_1.parseNumberInput)(core.getInput('horizon_max_requests'), 0, {
         min: 0,
@@ -65445,6 +66701,22 @@ async function run() {
     // SEP-0001 home domain check (Issue #708). See docs/SEP0001_HOME_DOMAIN.md.
     const homeDomainCheckEnabled = (0, inputs_1.parseBooleanInput)(core.getInput('home_domain_check_enabled'), false);
     const expectedHomeDomain = (core.getInput('expected_home_domain') || '').trim() || undefined;
+    // Webhook notification (Issue #1075): validate up front so a typo fails fast.
+    const webhookSecret = core.getInput('webhook_secret') || '';
+    const webhookSecretPrevious = core.getInput('webhook_secret_previous') || '';
+    if (webhookSecret)
+        core.setSecret(webhookSecret);
+    if (webhookSecretPrevious)
+        core.setSecret(webhookSecretPrevious);
+    const webhookConfig = (0, webhook_1.resolveWebhookConfig)({
+        url: core.getInput('webhook_url') || '',
+        secret: webhookSecret,
+        secretPrevious: webhookSecretPrevious,
+        timeoutMs: (0, inputs_1.parseNumberInput)(core.getInput('webhook_timeout_ms'), 5000, { min: 1 }),
+        authMode: core.getInput('webhook_auth_mode') || '',
+        oidcAudience: core.getInput('webhook_oidc_audience') || '',
+    });
+    let webhookAssets;
     const sarifOutputPath = (core.getInput('sarif_output_path') || '').trim();
     // Optional redacted diagnostics bundle for artifact upload (Issue #965).
     const diagnosticsZipPath = (core.getInput('diagnostics_zip_path') || '').trim();
@@ -65612,6 +66884,56 @@ async function run() {
             logInputs,
         });
     }
+    // Address sources (Issue #1076): dashboard roster > assignee_address_map >
+    // stellar_address_input. A configured roster that cannot be fetched fails
+    // the run rather than silently validating a lower-precedence address.
+    const assigneeMapRaw = core.getInput('assignee_address_map') || '';
+    const dashboardRosterUrl = (core.getInput('dashboard_roster_url') || '').trim();
+    const dashboardRosterSecret = core.getInput('dashboard_roster_secret') || '';
+    if (dashboardRosterSecret)
+        core.setSecret(dashboardRosterSecret);
+    const assigneeMap = assigneeMapRaw.trim()
+        ? (0, inputs_1.parseAssigneeAddressMap)(assigneeMapRaw, { workspaceRoot: process.env.GITHUB_WORKSPACE || undefined })
+        : undefined;
+    const dashboardRoster = dashboardRosterUrl
+        ? await (0, roster_1.fetchDashboardRoster)(dashboardRosterUrl, dashboardRosterSecret, (0, inputs_1.parseNumberInput)(core.getInput('dashboard_roster_timeout_ms'), 5000, { min: 1000, max: 60000 }), (0, inputs_1.parseBooleanInput)(core.getInput('dashboard_roster_allow_http'), false))
+        : undefined;
+    const addressResolution = (0, roster_1.resolveAssigneeAddress)({
+        dashboardRoster,
+        assigneeMap,
+        directInput: stellarAddress,
+        assigneeLogin: (0, roster_1.assigneeLoginFromPayload)(github.context.payload),
+    });
+    stellarAddress = addressResolution.address;
+    if (dashboardRoster || assigneeMap) {
+        core.info(`Stellar address resolved from ${addressResolution.source}.`);
+        if (addressResolution.source === 'workflow_input') {
+            core.warning('The assignee was not found in the configured roster/map; using stellar_address_input instead.');
+        }
+    }
+    const { conflictReport } = addressResolution;
+    if (conflictReport.hasConflicts) {
+        core.warning(`Stellar address sources disagree (${conflictReport.conflicts[0].sources.map((s) => s.source).join(', ')}); ` +
+            `using ${addressResolution.source}. See the conflict_report output.`);
+    }
+    // Federation (Issue #1077): opt-in; resolves user*domain before validation.
+    let federation;
+    if ((0, federation_1.isFederationAddress)(stellarAddress)) {
+        if (!(0, inputs_1.parseBooleanInput)(core.getInput('federation_resolution_enabled'), false)) {
+            throw new Error(`"${stellarAddress}" is a federation address, but federation_resolution_enabled is false. ` +
+                'Set it to true, or supply a G-address.');
+        }
+        const resolved = await (0, federation_1.resolveFederationAddress)(stellarAddress);
+        if (!resolved) {
+            throw new Error(`Federation address "${stellarAddress}" could not be resolved. ` +
+                'See the preceding federation warning for the error code, or supply a G-address.');
+        }
+        federation = resolved;
+        stellarAddress = resolved.gAddress;
+        if (resolved.memoRequired) {
+            core.warning('The federation server requires a memo for this address; see the federation_memo_type and federation_memo outputs.');
+        }
+    }
     (0, checks_1.validateStellarAddress)(stellarAddress);
     const minXlmReserve = (0, checks_1.parseMinXlmReserve)(minXlmReserveRaw);
     const normalizedAsset = (0, assets_1.normalizeAssetConfig)({ assetCode, assetIssuer });
@@ -65636,7 +66958,13 @@ async function run() {
         stellarTomlFetchEnabled,
         stellarTomlCacheTtlMs,
         stellarTomlHashPin: stellarTomlHashPin || undefined,
+        checkLedgerFreshness: ledgerFreshnessEnabled,
+        maxLedgerLagSeconds,
+        ledgerFreshnessFailOnStale,
     };
+    // Issue #1079: load external plugins before any network work so an id
+    // collision (PluginLoadError) fails the run early.
+    const externalPlugins = await loadExternalPlugins(debugMode);
     core.info(`Checking Stellar account ${stellarAddress} via ${horizonUrl}`);
     if (waitUntilFunded) {
         core.info(`wait_until_funded is enabled — polling every ${waitUntilFundedIntervalMs}ms for up to ${waitUntilFundedTimeoutMs}ms.`);
@@ -65657,8 +66985,30 @@ async function run() {
         retryMaxDelayMs,
         retryMaxTotalWaitMs,
         signal: jobController.signal,
+        pinFingerprint: horizonPinFingerprint || undefined,
     };
+    let ledgerFreshness;
+    // Account handed to external plugins: null = unfunded, undefined = not determined.
+    let pluginAccount;
+    // Set when Horizon itself cannot be trusted, so batch rows must not be checked against it.
+    let untrustedHorizonReason;
     try {
+        // Issue #1078: one root probe per run, before any account data is trusted.
+        if (ledgerFreshnessEnabled) {
+            const freshness = await (0, freshness_1.checkLedgerFreshness)(horizonUrl, {
+                maxLagSeconds: maxLedgerLagSeconds,
+                timeoutMs: horizonTimeoutMs,
+                fetchFn: (await (0, horizon_1.resolveHorizonFetch)(horizonPinFingerprint)),
+            });
+            ledgerFreshness = { ...freshness, blocksValid: ledgerFreshnessFailOnStale && !freshness.fresh };
+            if (ledgerFreshness.blocksValid) {
+                untrustedHorizonReason = freshness.message;
+                throw new horizon_1.HorizonError(freshness.message, 0, false);
+            }
+            if (!freshness.fresh) {
+                core.warning(`Ledger freshness: ${freshness.message}`);
+            }
+        }
         const account = waitUntilFunded
             ? await (0, horizon_1.waitForFundedAccount)(horizonUrl, stellarAddress, {
                 timeoutMs: waitUntilFundedTimeoutMs,
@@ -65676,7 +67026,11 @@ async function run() {
         const issuerAccount = homeDomainCheckEnabled
             ? await (0, horizon_1.fetchHomeDomainIssuerAccount)(horizonUrl, normalizedAsset.assetIssuer, horizonOptions)
             : undefined;
+        pluginAccount = account;
         result = (0, checks_1.runAccountChecks)(account, checkConfig, issuerAccount);
+        if (webhookConfig) {
+            webhookAssets = (0, assets_1.evaluateAssetReasonCodes)(account, normalizedAsset, extraAssets, Boolean(checkConfig.clawbackStrictMode));
+        }
         // Issue #709 — optional stellar.toml fetch layered on top of the on-chain
         // home_domain check. When stellar_toml_fetch_enabled is false the
         // SSRF-guarded HTTP client is never called.
@@ -65754,6 +67108,7 @@ async function run() {
             result = (0, checks_1.horizonFailureResult)('Funding poll cancelled', checkConfig);
         }
         else if (error instanceof horizon_1.HorizonError && error.statusCode === 404) {
+            pluginAccount = null;
             result = (0, checks_1.unfundedAccountResult)(stellarAddress, checkConfig);
             if (useFriendbot && !(0, horizon_1.isTestnetHorizon)(horizonUrl)) {
                 // Pubnet guard: never request Friendbot funding against a public
@@ -65781,9 +67136,15 @@ async function run() {
                         const issuerAccount = homeDomainCheckEnabled
                             ? await (0, horizon_1.fetchHomeDomainIssuerAccount)(horizonUrl, normalizedAsset.assetIssuer, horizonOptions)
                             : undefined;
+                        pluginAccount = fundedAccount;
                         result = (0, checks_1.runAccountChecks)(fundedAccount, checkConfig, issuerAccount);
+                        if (webhookConfig) {
+                            webhookAssets = (0, assets_1.evaluateAssetReasonCodes)(fundedAccount, normalizedAsset, extraAssets, Boolean(checkConfig.clawbackStrictMode));
+                        }
                     }
                     catch (refetchErr) {
+                        if (refetchErr instanceof horizon_1.HorizonPinMismatchError)
+                            throw refetchErr;
                         logger_1.logger.warn('Failed to re-fetch account after Friendbot funding', {
                             component: 'index',
                             error: (0, inputs_1.getErrorMessage)(refetchErr),
@@ -65795,6 +67156,11 @@ async function run() {
                 }
             }
         }
+        else if (error instanceof horizon_1.HorizonPinMismatchError) {
+            core.error(error.message);
+            untrustedHorizonReason = error.message;
+            result = (0, checks_1.tlsFailureResult)(error.message, checkConfig);
+        }
         else if (error instanceof horizon_1.HorizonError) {
             core.error(error.message);
             result = (0, checks_1.horizonFailureResult)(error.message, checkConfig);
@@ -65805,13 +67171,29 @@ async function run() {
             result = (0, checks_1.horizonFailureResult)(message, checkConfig);
         }
     }
+    if (ledgerFreshness) {
+        result.ledgerFreshnessResult = ledgerFreshness;
+    }
+    if (pluginAccount !== undefined) {
+        (0, pluginRunner_1.applyExternalPlugins)(result, externalPlugins, {
+            account: pluginAccount,
+            config: checkConfig,
+            stellarAddress,
+        });
+    }
     // (Single-address outputs are published once at the end of the run —
     // see below — so batch and comment results are final first.)
     // Batch mode (Issue #105 / #537): validate a list of addresses and post one
     // summary comment. Batch outputs are published after the single-address
     // outputs below so they are never clobbered by the defaults.
     let batchSummary;
-    if (batchAddresses.length > 0) {
+    if (batchAddresses.length > 0 && untrustedHorizonReason) {
+        core.setFailed(`Batch validation skipped: ${untrustedHorizonReason}`);
+    }
+    else if (batchAddresses.length > 0) {
+        if (externalPlugins.length > 0) {
+            core.warning('External plugins run for stellar_address_input only; batch rows use the built-in checks.');
+        }
         core.info(`Batch mode: validating ${batchAddresses.length} address(es)…`);
         const batchCheckConfig = {
             ...normalizedAsset,
@@ -65829,6 +67211,7 @@ async function run() {
                 maxRetries,
                 retryBaseDelayMs,
                 retryMaxDelayMs,
+                pinFingerprint: horizonPinFingerprint || undefined,
             },
             maxAddresses: batchMaxAddresses,
             // Issue #928: optional per-address deadline (0/empty disables it).
@@ -66005,6 +67388,8 @@ async function run() {
         checkRunConclusion,
         snoozeExpired,
         validationJsonPath: validationJsonWrittenPath,
+        conflictReport: conflictReport.hasConflicts ? conflictReport : undefined,
+        federation,
     });
     // Batch outputs last so the single-address defaults above never clobber
     // the real batch summary (Issue #537).
@@ -66159,7 +67544,25 @@ async function run() {
     // Issue #899: job-level outcome plus per-check skipped counts, recorded
     // before the Job Summary so they land in the metrics JSON artifact.
     metrics_1.globalMetrics.recordJobOutcome(result.valid ? 'pass' : 'fail', (0, summary_1.listSkippedCheckKinds)(result));
-    await (0, metrics_1.writeJobSummary)(metrics_1.globalMetrics.buildJobSummary(metrics_1.globalHorizonHistogram));
+    await (0, metrics_1.writeJobSummary)({
+        ...metrics_1.globalMetrics.buildJobSummary(metrics_1.globalHorizonHistogram),
+        ledgerFreshness: ledgerFreshness && {
+            status: ledgerFreshness.status,
+            lagSeconds: ledgerFreshness.lagSeconds,
+            blocked: ledgerFreshness.blocksValid === true,
+        },
+    });
+    // Webhook (Issue #1075). Delivery errors only warn; an OIDC mint failure
+    // fails the step inside sendWebhookNotification.
+    if (webhookConfig && postingMode === 'dry-run') {
+        core.info('posting_mode is "dry-run" — skipping webhook notification.');
+    }
+    else if (webhookConfig) {
+        const { owner, repo } = github.context.repo;
+        await (0, webhook_1.sendWebhookNotification)(result, 
+        // The payload contract only allows G/C addresses.
+        (0, checks_1.isValidMuxedAddress)(stellarAddress) ? (0, checks_1.convertMuxedToGAddress)(stellarAddress) : stellarAddress, { ...webhookConfig, signal: jobController.signal }, `${owner}/${repo}`, issueNumberInput ?? github.context.payload.issue?.number ?? github.context.payload.pull_request?.number ?? null, webhookAssets, snoozeExpired);
+    }
     if (result.valid) {
         core.info('All TrustBridge checks passed.');
         return;
@@ -66172,6 +67575,30 @@ async function run() {
     else {
         core.warning(failureMessage);
     }
+}
+/**
+ * Load the plugins allowlisted in `trustbridge_plugins_path` (Issue #1079).
+ * Requires `use_plugin_runner: true`, so workspace code never runs by accident.
+ */
+async function loadExternalPlugins(debugMode) {
+    const allowedPluginPaths = (core.getInput('trustbridge_plugins_path') || '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+    if (allowedPluginPaths.length === 0)
+        return [];
+    if (!(0, inputs_1.parseBooleanInput)(core.getInput('use_plugin_runner'), false)) {
+        core.warning('trustbridge_plugins_path is set but use_plugin_runner is not true; external plugins were not loaded.');
+        return [];
+    }
+    const plugins = await (0, pluginLoader_1.loadPluginsFromAllowlist)({
+        workspaceRoot: process.env.GITHUB_WORKSPACE || process.cwd(),
+        allowedPluginPaths,
+        debugMode,
+        reservedIds: corePlugins_1.CORE_PLUGIN_IDS,
+    });
+    core.info(`Loaded ${plugins.length} of ${allowedPluginPaths.length} external plugin(s).`);
+    return plugins;
 }
 /**
  * Write the optional diagnostics bundle and publish `diagnostics_zip_path` /
@@ -67033,6 +68460,7 @@ function isSafeExternalLink(url, policy) {
     return explainLinkRejection(url, policy) === null;
 }
 class LinkAllowlistError extends Error {
+    code;
     constructor(code, message) {
         super(message);
         this.code = code;
@@ -68105,7 +69533,7 @@ function redactValue(raw, depth = 0, ancestors = new Set()) {
  */
 exports.HORIZON_RETRY_SAMPLE_BURST = 3;
 /** Length of one sampling window for a key (Issue #924). */
-exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = 60000;
+exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = 60_000;
 /**
  * Sample repeated events by key so a burst of identical warnings does not
  * flood the Actions log (Issue #924).
@@ -68120,11 +69548,14 @@ exports.HORIZON_RETRY_SAMPLE_WINDOW_MS = 60000;
  * The clock is injectable so tests can drive windows without real waits.
  */
 class RepeatWarningSampler {
+    burst;
+    windowMs;
+    now;
+    groups = new Map();
     constructor(burst = exports.HORIZON_RETRY_SAMPLE_BURST, windowMs = exports.HORIZON_RETRY_SAMPLE_WINDOW_MS, now = () => Date.now()) {
         this.burst = burst;
         this.windowMs = windowMs;
         this.now = now;
-        this.groups = new Map();
         if (!Number.isInteger(burst) || burst < 0) {
             throw new RangeError('burst must be a non-negative integer');
         }
@@ -68225,6 +69656,7 @@ function formatRepeatSampleSummary(summary) {
     };
 }
 class StructuredLogger {
+    debugMode;
     constructor(debugMode = false) {
         this.debugMode = debugMode;
     }
@@ -69299,9 +70731,7 @@ function classifyOctokitStatus(statusCode, headers) {
  * with `actions/upload-artifact` or inline debug output.
  */
 class OctokitMetrics {
-    constructor() {
-        this.records = [];
-    }
+    records = [];
     /**
      * Wrap an Octokit call with latency and outcome tracking.
      *
@@ -69467,11 +70897,16 @@ function toCheckKind(value) {
         : 'other';
 }
 class MetricsCollector {
-    constructor() {
-        this.metrics = [];
-        this.counters = new Map();
-        this.timers = new Map();
-    }
+    metrics = [];
+    counters = new Map();
+    timers = new Map();
+    jobOutcome;
+    /**
+     * Per-run correlation id (Issue #904). Kept as a top-level field of the
+     * summary — never as a metric tag — so it cannot become an unbounded
+     * label series.
+     */
+    correlationId;
     /** Attach the per-run correlation id to the metrics summary (Issue #904). */
     setCorrelationId(id) {
         this.correlationId = id && id.trim() !== '' ? id.trim() : undefined;
@@ -69790,12 +71225,10 @@ exports.LATENCY_BUCKETS_MS = [50, 100, 250, 500, 1000, 2500, 5000, Infinity];
  * Export via `toSnapshot()` for inclusion in the metrics JSON artifact.
  */
 class HorizonLatencyHistogram {
-    constructor() {
-        this.samples = new Map([
-            ['primary', []],
-            ['fallback', []],
-        ]);
-    }
+    samples = new Map([
+        ['primary', []],
+        ['fallback', []],
+    ]);
     /**
      * Record a single latency observation for the given endpoint kind.
      * @param endpointKind  `'primary'` or `'fallback'`
@@ -69884,9 +71317,9 @@ exports.CHECK_LATENCY_OUTCOMES = ['pass', 'fail', 'invalid', 'error'];
  * under `rejected` instead of skewing the buckets.
  */
 class CheckLatencyHistogram {
+    stats = new Map();
+    rejectedCount = 0;
     constructor() {
-        this.stats = new Map();
-        this.rejectedCount = 0;
         this.reset();
     }
     static emptyStats() {
@@ -70062,6 +71495,8 @@ exports.BOOLEAN_OUTPUT_NAMES = Object.freeze([
  * value, so an unexpected object cannot leak into logs.
  */
 class BooleanOutputError extends TypeError {
+    outputName;
+    received;
     constructor(outputName, received) {
         super(`Output "${outputName}" expects a boolean (true/false, or legacy 1/0); received ${received}.`);
         this.outputName = outputName;
@@ -70235,7 +71670,7 @@ function formatConflictReportMarkdown(report) {
  * name, the `GITHUB_OUTPUT` file's own delimiter syntax, and any other
  * output written in the same step.
  */
-exports.MAX_OUTPUT_VALUE_BYTES = 900000;
+exports.MAX_OUTPUT_VALUE_BYTES = 900_000;
 /**
  * GitHub's documented limit for one step output value: 1 MiB, the same on
  * github.com and GHES. `MAX_OUTPUT_VALUE_BYTES` stays below it. See
@@ -70414,11 +71849,15 @@ function toActionOutputs(result, commentUrl, fullReportPath, extras = {}) {
         // Issue #965 — overwritten by index.ts when diagnostics_zip_path is set.
         diagnostics_zip_path: '',
         diagnostics_zip_status: 'disabled',
+        federation_resolved_address: extras.federation?.gAddress ?? '',
+        federation_memo_type: extras.federation?.memoType ?? '',
+        federation_memo: extras.federation?.memoType ? (extras.federation.memo ?? '') : '',
         outputs_truncated: toBooleanOutput(assetsTrustlineStatusTruncation.truncated, 'outputs_truncated'),
     };
 }
 /** Thrown before any `core.setOutput` call when a structured output is invalid. */
 class ActionOutputSchemaError extends Error {
+    violations;
     constructor(violations) {
         const summary = violations
             .map((violation) => `${violation.path}: ${violation.message}`)
@@ -70711,10 +72150,11 @@ function setValidationOutputs(result, commentUrl, fullReportPath, extras = {}) {
  * cross-run delta comparison. Never includes `github_token` or auth headers.
  */
 class ValidationJsonSchemaError extends Error {
+    violations;
+    reasonCode = 'VALIDATION_JSON_SCHEMA_INVALID';
     constructor(violations) {
         super(`validation JSON does not match the published schema: ${violations.join('; ')}`);
         this.violations = violations;
-        this.reasonCode = 'VALIDATION_JSON_SCHEMA_INVALID';
         this.name = 'ValidationJsonSchemaError';
     }
 }
@@ -70866,6 +72306,861 @@ function sanitizeUsernameForMatrix(username) {
 
 /***/ }),
 
+/***/ 34756:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+/**
+ * @file plugin.ts
+ * CheckPlugin interface and registry for the TrustBridge extensible
+ * validation architecture.
+ *
+ * SECURITY CONTRACT
+ * -----------------
+ * Plugins are TypeScript modules reviewed and merged by maintainers.
+ * They MUST NOT evaluate or execute content sourced from issue bodies,
+ * comment text, environment variables, or any other runtime-supplied
+ * string as code (no `eval`, `new Function`, dynamic `import()` of
+ * user-supplied paths, or shell execution of untrusted strings).
+ * All plugin inputs arrive through the typed `CheckPluginContext` and
+ * outputs are constrained to `CheckPluginResult` — no escape hatches.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.defaultRegistry = exports.PluginRegistry = void 0;
+// ---------------------------------------------------------------------------
+// Plugin registry
+// ---------------------------------------------------------------------------
+/**
+ * Ordered, deduplication-safe registry of `CheckPlugin` instances.
+ *
+ * Usage:
+ * ```ts
+ * const registry = new PluginRegistry();
+ * registry.register(accountFundedPlugin);
+ * registry.register(trustlinePlugin);
+ * const plugins = registry.list();
+ * ```
+ *
+ * Plugins are stored in insertion order. Registering a plugin whose `id`
+ * already exists is a no-op (first registration wins), so consumers can
+ * safely call `register()` multiple times without duplicating checks.
+ */
+class PluginRegistry {
+    _plugins = new Map();
+    /**
+     * Register a plugin. If a plugin with the same `id` is already
+     * registered, this call is silently ignored (first-wins semantics).
+     */
+    register(plugin) {
+        if (!this._plugins.has(plugin.id)) {
+            this._plugins.set(plugin.id, plugin);
+        }
+    }
+    /**
+     * Remove a plugin by id. Returns `true` if it was present.
+     * Useful in tests to reset state between runs.
+     */
+    unregister(id) {
+        return this._plugins.delete(id);
+    }
+    /**
+     * Returns all registered plugins in insertion order.
+     */
+    list() {
+        return Array.from(this._plugins.values());
+    }
+    /**
+     * Returns the number of registered plugins.
+     */
+    get size() {
+        return this._plugins.size;
+    }
+    /**
+     * Remove all plugins. Primarily useful in tests.
+     */
+    clear() {
+        this._plugins.clear();
+    }
+}
+exports.PluginRegistry = PluginRegistry;
+/**
+ * The default shared registry used by `runPlugins()` and `corePlugins.ts`.
+ *
+ * Consumers that need isolation (e.g. tests) should create their own
+ * `new PluginRegistry()` and pass it explicitly to `runPlugins()`.
+ */
+exports.defaultRegistry = new PluginRegistry();
+
+
+/***/ }),
+
+/***/ 2259:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+/**
+ * @file pluginLoader.ts
+ * Load CheckPlugin modules from workspace-local paths with SSRF/path-traversal
+ * hardening and allowlisting.
+ *
+ * SECURITY MODEL
+ * ---------------
+ * Plugins are loaded from the workspace only (not from npm, URLs, or node_modules).
+ * The loader validates:
+ * - Path does not escape the workspace root (no `../../../etc/passwd`)
+ * - Path resolves to a regular file (not a directory, symlink, or dev)
+ * - File exists and is readable
+ * - Module exports a valid `CheckPlugin` interface
+ *
+ * Plugins are matched against an allowlist before loading. By default, no
+ * external plugins are loaded — workflows must opt-in explicitly.
+ *
+ * DISCOVERY ORDER
+ * ---------------
+ * Plugins are loaded in a deterministic order: the allowlist is sorted by
+ * normalized plugin path (lexicographic, ascending) before loading. This
+ * guarantees a stable load order regardless of how the workflow author
+ * ordered `allowedPluginPaths`, so CI gates do not silently flip when the
+ * allowlist is reordered. The returned array preserves this sorted order.
+ *
+ * FAILURE ISOLATION
+ * -----------------
+ * A single bad plugin (missing file, invalid export, malformed id, import
+ * error) is logged as a warning and skipped; it never aborts loading of the
+ * remaining plugins and never blocks core Horizon checks. Only the offending
+ * plugin is dropped.
+ *
+ * ID COLLISIONS FAIL CLOSED (Issue #918)
+ * --------------------------------------
+ * Id collisions are the exception: a plugin whose id would shadow another
+ * check is never skipped silently, because the shadowed check would simply
+ * vanish from the Wave readiness gate. Loading throws a `PluginLoadError`:
+ * - `duplicate_id` — two allowlisted plugins export the same id (compared
+ *   case-insensitively), or an external id is already in the target
+ *   registry (`registerExternalPlugins`).
+ * - `reserved_id`  — an external plugin uses the reserved `trustbridge/`
+ *   namespace or an id listed in `reservedIds` (core plugin ids).
+ */
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.PluginLoadError = exports.MAX_PLUGIN_ID_LENGTH = exports.RESERVED_PLUGIN_ID_PREFIX = void 0;
+exports.validatePluginId = validatePluginId;
+exports.isReservedPluginId = isReservedPluginId;
+exports.loadPlugin = loadPlugin;
+exports.sortPluginPaths = sortPluginPaths;
+exports.loadPluginsFromAllowlist = loadPluginsFromAllowlist;
+exports.registerExternalPlugins = registerExternalPlugins;
+const fs = __importStar(__nccwpck_require__(79896));
+const path = __importStar(__nccwpck_require__(16928));
+const url_1 = __nccwpck_require__(87016);
+const logger_1 = __nccwpck_require__(86999);
+/**
+ * Namespace reserved for built-in checks in `src/corePlugins.ts`. External
+ * plugins may not use it (Issue #918). Compared case-insensitively.
+ */
+exports.RESERVED_PLUGIN_ID_PREFIX = 'trustbridge/';
+/** Longest plugin id accepted from an external plugin (Issue #918). */
+exports.MAX_PLUGIN_ID_LENGTH = 128;
+/**
+ * Validate the shape of an external plugin id (Issue #918). Returns a stable
+ * reason string, or `null` when the id is acceptable.
+ *
+ * Rules: non-empty, at most {@link MAX_PLUGIN_ID_LENGTH} characters, no
+ * whitespace or control characters. The `<owner>/<check-name>` convention
+ * (e.g. `acme/kyc-verified`) is recommended but not enforced here.
+ */
+function validatePluginId(id) {
+    if (id.length === 0)
+        return 'Plugin id must not be empty';
+    if (id.length > exports.MAX_PLUGIN_ID_LENGTH) {
+        return `Plugin id is ${id.length} characters; the maximum is ${exports.MAX_PLUGIN_ID_LENGTH}`;
+    }
+    // eslint-disable-next-line no-control-regex
+    if (/[\s\u0000-\u001f\u007f]/.test(id)) {
+        return 'Plugin id must not contain whitespace or control characters';
+    }
+    return null;
+}
+/** Case-insensitive collision key for plugin ids. */
+function pluginIdKey(id) {
+    return id.toLowerCase();
+}
+/**
+ * True when `id` falls in the reserved `trustbridge/` namespace or matches
+ * one of `reservedIds` (case-insensitive).
+ */
+function isReservedPluginId(id, reservedIds = []) {
+    const key = pluginIdKey(id);
+    if (key.startsWith(exports.RESERVED_PLUGIN_ID_PREFIX))
+        return true;
+    return reservedIds.some((reserved) => pluginIdKey(reserved) === key);
+}
+/**
+ * Error thrown when plugin loading fails (validation, file access, or export).
+ */
+class PluginLoadError extends Error {
+    pluginPath;
+    reason;
+    constructor(message, pluginPath, reason) {
+        super(message);
+        this.pluginPath = pluginPath;
+        this.reason = reason;
+        this.name = 'PluginLoadError';
+    }
+}
+exports.PluginLoadError = PluginLoadError;
+/** Separator-aware containment check: root `/ws` does not contain `/ws-evil`. */
+function isInsideRoot(workspaceRoot, candidate) {
+    const root = path.resolve(workspaceRoot);
+    const resolved = path.resolve(candidate);
+    const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
+    return resolved === root || resolved.startsWith(rootWithSep);
+}
+/**
+ * Native `import()` for ES modules. Built through `Function` because TypeScript
+ * compiles a literal `import()` to `require()`, which cannot load ESM on Node 20.
+ */
+const importEsm = new Function('specifier', 'return import(specifier)');
+async function importPluginModule(absolutePath) {
+    if (absolutePath.endsWith('.mjs')) {
+        return importEsm((0, url_1.pathToFileURL)(absolutePath).href);
+    }
+    try {
+        return (await Promise.resolve(`${absolutePath}`).then(s => __importStar(require(s))));
+    }
+    catch (error) {
+        // A `.js` file in a `"type": "module"` package.
+        if (error?.code === 'ERR_REQUIRE_ESM') {
+            return importEsm((0, url_1.pathToFileURL)(absolutePath).href);
+        }
+        throw error;
+    }
+}
+/**
+ * Validate that a plugin path does not escape the workspace (path-traversal guard).
+ *
+ * Checks for:
+ * - `../` sequences that go above workspaceRoot
+ * - Absolute paths (must be relative)
+ * - `..\\` on Windows
+ *
+ * Returns `{ valid: true }` or `{ valid: false, reason: string }`.
+ */
+function validatePluginPath(workspaceRoot, pluginPath) {
+    // Reject absolute paths
+    if (path.isAbsolute(pluginPath)) {
+        return { valid: false, reason: 'Plugin path must be relative to workspaceRoot' };
+    }
+    // Resolve the path to catch any `../` escapes
+    const resolved = path.resolve(workspaceRoot, pluginPath);
+    const normalized = path.normalize(resolved);
+    // Ensure resolved path is still within workspace
+    if (!isInsideRoot(workspaceRoot, normalized)) {
+        return { valid: false, reason: 'Plugin path escapes workspaceRoot' };
+    }
+    return { valid: true };
+}
+/**
+ * Resolve the realpath of a plugin file and ensure it still lives under
+ * `workspaceRoot`. This catches symlinks and junctions that lexically appear
+ * inside the workspace but whose targets resolve to a path outside it.
+ *
+ * Must be called *after* confirming the file exists (realpathSync requires
+ * the path to exist). Returns `{ valid: true }` or throws-safe
+ * `{ valid: false, reason: string }`.
+ */
+function validateRealpathInsideWorkspace(workspaceRoot, absolutePath) {
+    let realPath;
+    try {
+        realPath = fs.realpathSync(absolutePath);
+    }
+    catch {
+        // If realpathSync fails (e.g. broken symlink), treat as not_found — the
+        // caller already checked existsSync, so a failure here means the symlink
+        // is dangling.
+        return { valid: false, reason: 'Realpath resolution failed (possible dangling symlink)' };
+    }
+    if (!isInsideRoot(workspaceRoot, realPath)) {
+        return {
+            valid: false,
+            reason: `Plugin real path ${realPath} escapes workspaceRoot via symlink or junction`,
+        };
+    }
+    return { valid: true };
+}
+/**
+ * Load a single plugin module from a workspace-relative path.
+ *
+ * The module must export a `default` or named export that matches the
+ * `CheckPlugin` interface (with `id`, `label`, `run()`).
+ *
+ * Throws `PluginLoadError` on any validation or load failure.
+ */
+async function loadPlugin(workspaceRoot, pluginPath, options) {
+    const debugMode = options?.debugMode ?? false;
+    // Step 1: validate path does not escape workspace
+    const pathValidation = validatePluginPath(workspaceRoot, pluginPath);
+    if (!pathValidation.valid) {
+        throw new PluginLoadError(`Plugin path validation failed: ${'reason' in pathValidation ? pathValidation.reason : 'invalid path'}`, pluginPath, 'path_traversal');
+    }
+    const absolutePath = path.resolve(workspaceRoot, pluginPath);
+    if (debugMode) {
+        logger_1.logger.debug(`Loading plugin from: ${absolutePath}`, { component: 'pluginLoader' });
+    }
+    // Step 2: check file exists
+    if (!fs.existsSync(absolutePath)) {
+        throw new PluginLoadError(`Plugin file not found: ${absolutePath}`, pluginPath, 'not_found');
+    }
+    // Step 3: resolve realpath and confirm it stays inside the workspace.
+    // This rejects symlinks and junctions whose targets land outside the
+    // workspace root — the lexical path check above is not sufficient because
+    // path.resolve does not follow symlinks.
+    const realpathValidation = validateRealpathInsideWorkspace(workspaceRoot, absolutePath);
+    if (!realpathValidation.valid) {
+        throw new PluginLoadError(`Plugin path escapes workspaceRoot via symlink or junction: ${'reason' in realpathValidation ? realpathValidation.reason : 'unknown'}`, pluginPath, 'symlink_escape');
+    }
+    // Step 4: verify it's a regular file (not directory, symlink, socket, etc.)
+    const stats = fs.statSync(absolutePath);
+    if (!stats.isFile()) {
+        throw new PluginLoadError(`Plugin path is not a regular file: ${absolutePath}`, pluginPath, 'not_file');
+    }
+    // Step 5: dynamically load the module.
+    let moduleExport;
+    try {
+        moduleExport = await importPluginModule(absolutePath);
+        if (debugMode) {
+            logger_1.logger.debug(`Module imported successfully`, {
+                component: 'pluginLoader',
+                pluginPath,
+                exportKeys: moduleExport ? Object.keys(moduleExport) : [],
+            });
+        }
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new PluginLoadError(`Failed to import plugin module: ${message}` +
+            (/\.[cm]?ts$/.test(absolutePath)
+                ? ' (TypeScript plugins must be compiled to .cjs, .js or .mjs: the Action runs on Node 20, which cannot load .ts files)'
+                : ''), pluginPath, 'load_failed');
+    }
+    // Step 6: extract and validate the plugin export
+    // Try: default export, then named 'plugin' export, then first exported object with `id` and `run`
+    let plugin;
+    if (moduleExport && typeof moduleExport.default === 'object' && moduleExport.default !== null) {
+        plugin = moduleExport.default;
+    }
+    else if (moduleExport && typeof moduleExport.plugin === 'object' && moduleExport.plugin !== null) {
+        plugin = moduleExport.plugin;
+    }
+    else if (moduleExport) {
+        // Look for any export that has the plugin shape
+        const candidateKeys = Object.keys(moduleExport).filter((k) => typeof moduleExport[k] === 'object' && moduleExport[k] !== null);
+        if (candidateKeys.length > 0) {
+            plugin = moduleExport[candidateKeys[0]];
+        }
+    }
+    // Validate plugin shape
+    if (!isCheckPlugin(plugin)) {
+        throw new PluginLoadError(`Plugin export does not match CheckPlugin interface (missing id, label, or run)`, pluginPath, 'invalid_export');
+    }
+    // Step 7 (Issue #918): reject malformed ids before they can reach a
+    // registry, a comment row, or a collision check.
+    const idProblem = validatePluginId(plugin.id);
+    if (idProblem !== null) {
+        throw new PluginLoadError(`Invalid plugin id: ${idProblem}.`, pluginPath, 'invalid_id');
+    }
+    if (debugMode) {
+        logger_1.logger.debug(`Plugin loaded successfully`, {
+            component: 'pluginLoader',
+            pluginPath,
+            pluginId: plugin.id,
+            pluginLabel: plugin.label,
+        });
+    }
+    return plugin;
+}
+/**
+ * Type guard: check if an object matches the CheckPlugin interface.
+ */
+function isCheckPlugin(obj) {
+    if (typeof obj !== 'object' || obj === null)
+        return false;
+    const plugin = obj;
+    return (typeof plugin.id === 'string' &&
+        plugin.id.length > 0 &&
+        typeof plugin.label === 'string' &&
+        plugin.label.length > 0 &&
+        typeof plugin.run === 'function');
+}
+/**
+ * Return the allowlisted plugin paths in deterministic discovery order.
+ *
+ * Ordering is a stable lexicographic sort of the normalized relative path,
+ * so the same allowlist always yields the same load order regardless of the
+ * order the workflow author listed the paths in.
+ */
+function sortPluginPaths(pluginPaths) {
+    return [...pluginPaths].sort((a, b) => {
+        const na = path.normalize(a);
+        const nb = path.normalize(b);
+        if (na < nb)
+            return -1;
+        if (na > nb)
+            return 1;
+        return 0;
+    });
+}
+/**
+ * Load multiple plugins from workspace paths with allowlist enforcement.
+ *
+ * Only paths listed in `allowedPluginPaths` are loaded, in deterministic
+ * sorted order (see `sortPluginPaths`). Missing or invalid plugins are logged
+ * as warnings but do not block the run (fail-open) — a bad plugin is isolated
+ * and skipped so core Horizon checks still run.
+ *
+ * Id collisions fail closed (Issue #918): two plugins exporting the same id
+ * (case-insensitive) throw a `PluginLoadError` with reason `duplicate_id`, and
+ * a plugin using the reserved `trustbridge/` namespace or an id in
+ * `reservedIds` throws with reason `reserved_id`. No partial list is
+ * returned when a collision is found.
+ *
+ * Returns an array of successfully loaded plugins in discovery order.
+ */
+async function loadPluginsFromAllowlist(config) {
+    const { workspaceRoot, allowedPluginPaths = [], debugMode = false, reservedIds = [] } = config;
+    if (allowedPluginPaths.length === 0) {
+        if (debugMode) {
+            logger_1.logger.debug(`No external plugins allowlisted`, { component: 'pluginLoader' });
+        }
+        return [];
+    }
+    const orderedPaths = sortPluginPaths(allowedPluginPaths);
+    if (debugMode) {
+        logger_1.logger.debug(`Loading ${orderedPaths.length} allowlisted plugins`, {
+            component: 'pluginLoader',
+            allowedPluginPaths: orderedPaths,
+        });
+    }
+    const loaded = [];
+    const pathById = new Map();
+    for (const pluginPath of orderedPaths) {
+        let plugin;
+        try {
+            plugin = await loadPlugin(workspaceRoot, pluginPath, { debugMode });
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            logger_1.logger.warn(`Skipping plugin ${pluginPath}: ${message}`, {
+                component: 'pluginLoader',
+                pluginPath,
+            });
+            continue;
+        }
+        if (isReservedPluginId(plugin.id, reservedIds)) {
+            throw new PluginLoadError(`Reserved plugin id "${plugin.id}": ${pluginPath} uses an id reserved for built-in TrustBridge checks. ` +
+                `Use your own namespace, e.g. "<org>/<check-name>".`, pluginPath, 'reserved_id');
+        }
+        const existing = pathById.get(pluginIdKey(plugin.id));
+        if (existing !== undefined) {
+            const sameCase = existing.id === plugin.id;
+            throw new PluginLoadError(sameCase
+                ? `Duplicate plugin id "${plugin.id}": ${pluginPath} exports the same id as ${existing.path}. Plugin ids must be unique.`
+                : `Duplicate plugin id "${plugin.id}": ${pluginPath} collides with "${existing.id}" from ${existing.path} (ids are compared case-insensitively). Plugin ids must be unique.`, pluginPath, 'duplicate_id');
+        }
+        pathById.set(pluginIdKey(plugin.id), { id: plugin.id, path: pluginPath });
+        loaded.push(plugin);
+    }
+    if (debugMode) {
+        logger_1.logger.debug(`Loaded ${loaded.length} of ${orderedPaths.length} allowlisted plugins`, {
+            component: 'pluginLoader',
+            pluginIds: loaded.map((p) => p.id),
+        });
+    }
+    return loaded;
+}
+/**
+ * Register externally loaded plugins into `registry` (typically after
+ * `registerCorePlugins()`), failing closed on any id collision (Issue #918).
+ *
+ * `PluginRegistry.register()` is first-wins and silently ignores a repeated
+ * id, which is right for idempotent core registration but would let an
+ * external plugin quietly disappear — or, registered first, shadow a core
+ * check. This helper checks every plugin against the registry's current
+ * contents (case-insensitive) and against the reserved `trustbridge/`
+ * namespace **before** registering anything, so a collision leaves the
+ * registry unchanged (no partial registration).
+ *
+ * Throws `PluginLoadError` with reason `reserved_id` or `duplicate_id`.
+ */
+function registerExternalPlugins(registry, plugins) {
+    const taken = new Map();
+    for (const existing of registry.list()) {
+        taken.set(pluginIdKey(existing.id), existing.id);
+    }
+    for (const plugin of plugins) {
+        if (isReservedPluginId(plugin.id)) {
+            throw new PluginLoadError(`Reserved plugin id "${plugin.id}": external plugins may not use the "${exports.RESERVED_PLUGIN_ID_PREFIX}" namespace.`, plugin.id, 'reserved_id');
+        }
+        const clash = taken.get(pluginIdKey(plugin.id));
+        if (clash !== undefined) {
+            throw new PluginLoadError(`Duplicate plugin id "${plugin.id}": collides with already registered plugin "${clash}". Plugin ids must be unique.`, plugin.id, 'duplicate_id');
+        }
+        taken.set(pluginIdKey(plugin.id), plugin.id);
+    }
+    for (const plugin of plugins) {
+        registry.register(plugin);
+    }
+}
+
+
+/***/ }),
+
+/***/ 49050:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+/**
+ * @file pluginRunner.ts
+ * Runs a set of CheckPlugins and composes their results into a
+ * ValidationResult that is fully compatible with the existing comment,
+ * output, and gate logic.
+ *
+ * The runner is intentionally decoupled from `runAccountChecks` so both
+ * can coexist during a gradual migration: the monolith still handles
+ * unfunded / Horizon-error paths, while the plugin system is the
+ * forward-looking extension point for new checks.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.PLUGIN_STDERR_TRUNCATION_MARKER = exports.DEFAULT_PLUGIN_STDERR_MAX_BYTES = exports.DEFAULT_PLUGIN_TIMEOUT_MS = void 0;
+exports.captureStderr = captureStderr;
+exports.runPlugins = runPlugins;
+exports.applyExternalPlugins = applyExternalPlugins;
+const plugin_1 = __nccwpck_require__(34756);
+const markdown_1 = __nccwpck_require__(83758);
+const logger_1 = __nccwpck_require__(86999);
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+/**
+ * Default per-plugin timeout (ms). Plugins that exceed this budget are
+ * treated as failed (fail closed) so a hung third-party check cannot
+ * stall the whole Actions job.
+ */
+exports.DEFAULT_PLUGIN_TIMEOUT_MS = 5000;
+/** Default per-plugin stderr capture cap: 8 KiB (Issue #954). */
+exports.DEFAULT_PLUGIN_STDERR_MAX_BYTES = 8 * 1024;
+/** Marker appended to a capture that hit the byte cap. */
+exports.PLUGIN_STDERR_TRUNCATION_MARKER = '…[stderr truncated]';
+/**
+ * Run `fn` while intercepting `process.stderr.write`, keeping at most
+ * `maxBytes` bytes and redacting secrets/addresses with `redactString`
+ * (the same policy as the logger). The original writer is always restored,
+ * even when `fn` throws.
+ *
+ * Redaction runs on the capped buffer *before* the marker is appended; a
+ * secret straddling the cap boundary is cut, so only a partial prefix can
+ * survive, and the redaction regexes still mask complete matches.
+ */
+function captureStderr(fn, maxBytes = exports.DEFAULT_PLUGIN_STDERR_MAX_BYTES) {
+    const cap = Math.max(0, Math.floor(maxBytes));
+    const chunks = [];
+    let kept = 0;
+    let totalBytes = 0;
+    const original = process.stderr.write;
+    const intercept = (chunk, encodingOrCb, cb) => {
+        const buf = Buffer.isBuffer(chunk)
+            ? chunk
+            : Buffer.from(String(chunk), typeof encodingOrCb === 'string' ? encodingOrCb : 'utf8');
+        totalBytes += buf.length;
+        if (kept < cap) {
+            const slice = buf.subarray(0, cap - kept);
+            chunks.push(slice);
+            kept += slice.length;
+        }
+        const callback = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
+        if (typeof callback === 'function')
+            callback();
+        return true;
+    };
+    process.stderr.write = intercept;
+    const finish = () => {
+        const truncated = totalBytes > cap;
+        // Drop a trailing partial UTF-8 sequence produced by the byte cut.
+        let text = Buffer.concat(chunks).toString('utf8').replace(/\uFFFD+$/, '');
+        text = (0, logger_1.redactString)(text);
+        return { text: truncated ? text + exports.PLUGIN_STDERR_TRUNCATION_MARKER : text, totalBytes, truncated };
+    };
+    try {
+        const value = fn();
+        process.stderr.write = original;
+        return { value, capture: finish() };
+    }
+    catch (err) {
+        process.stderr.write = original;
+        const capture = finish();
+        if (err && typeof err === 'object') {
+            err.pluginStderr = capture;
+        }
+        throw err;
+    }
+}
+/**
+ * Run every plugin registered in `registry` against `ctx`, then
+ * compose their `CheckPluginResult`s into a `ValidationResult`.
+ *
+ * Discovery / load order
+ * ----------------------
+ * Plugins are executed in the deterministic order returned by
+ * `registry.list()` (see `pluginLoader` / `PluginRegistry`), which is
+ * stable across runs so CI gates do not flip on ordering. The composed
+ * `checks` array preserves that same order.
+ *
+ * Failure isolation
+ * -----------------
+ * Each plugin runs inside its own try/catch. A plugin that throws is
+ * recorded as a failed check with a stable, actionable message and the
+ * remaining plugins (including core Horizon checks) still run. A bad
+ * custom plugin therefore fails the gate but never prevents core checks
+ * from executing or reporting.
+
+ Clarify whether plugins may perform network I/O, which hosts are allowlisted, and how SSRF controls apply. Add a negative test if enforcement exists.
+ *
+ * Timeout boundary
+ * ----------------
+ * Each plugin is bounded by its own `plugin.timeoutMs` when set, or
+ * `options.timeoutMs` (default {@link DEFAULT_PLUGIN_TIMEOUT_MS}) otherwise.
+ * A plugin that exceeds its budget is recorded as a failed check with a
+ * stable `timed out after Nms` message and the remaining plugins still run.
+ *
+ * This boundary is a post-hoc wall-clock measurement around a synchronous
+ * `run()` call, not preemptive cancellation: the runner cannot interrupt a
+ * plugin that is still executing (plugins are synchronous by contract, see
+ * `CheckPlugin.run` in `src/plugin.ts`), so it fails the *check* closed as
+ * soon as the call returns late, rather than stalling the job indefinitely
+ * on a plugin that genuinely hangs forever. There is no separate CPU or
+ * memory limit — plugins run in the same process and share the Actions
+ * runner's own resource ceiling. See "Resource limits" in
+ * `docs/PLUGIN_ARCHITECTURE.md` for the full operator-facing explanation.
+ *
+ * Composition rules
+ * -----------------
+ * - `valid`           — true only when every plugin passes.
+ * - `accountFunded`   — derived from the plugin whose id ends with
+ *                       `'account-funded'`, otherwise falls back to
+ *                       `ctx.account !== null`.
+ * - `trustlineExists` — derived from the plugin whose id ends with
+ *                       `'trustline'`, otherwise `false`.
+ * - `xlmBalance`      — taken from the native balance on `ctx.account`,
+ *                       or `'unknown'` when `ctx.account` is null.
+ * - `xlmReserveMet`   — derived from the plugin whose id ends with
+ *                       `'xlm-reserve'`, otherwise `false`.
+ * - `checks`          — one `CheckResultItem` per plugin, in
+ *                       registration order.
+ * - `remediation`     — all non-empty plugin `remediation` strings
+ *                       joined with `'\n\n'`, or `undefined` when all
+ *                       checks pass.
+ *
+ * @param ctx       Context object shared across all plugins.
+ * @param registry  Optional registry; defaults to `defaultRegistry`.
+ * @param options   Optional runner options (e.g. per-plugin timeout).
+ */
+function runPlugins(ctx, registry = plugin_1.defaultRegistry, options = {}) {
+    const plugins = registry.list();
+    const timeoutMs = options.timeoutMs ?? exports.DEFAULT_PLUGIN_TIMEOUT_MS;
+    const stderrMaxBytes = options.stderrMaxBytes ?? exports.DEFAULT_PLUGIN_STDERR_MAX_BYTES;
+    const emitStderr = (pluginId, capture) => {
+        if (!capture || capture.totalBytes === 0)
+            return;
+        const entry = { pluginId, ...capture };
+        if (options.onPluginStderr) {
+            options.onPluginStderr(entry);
+        }
+        else {
+            process.stderr.write(`[plugin ${pluginId} stderr] ${entry.text}\n`);
+        }
+    };
+    // Run each plugin, wrapping any unexpected throw so one bad plugin
+    // cannot silently kill the whole action.
+    const pluginOutputs = plugins.map((plugin) => {
+        try {
+            // A plugin's own `timeoutMs` (see `CheckPlugin.timeoutMs` in
+            // `src/plugin.ts`) overrides the runner-wide default so a plugin
+            // that's known to be slower or faster than average can declare its
+            // own budget without changing the default for every other plugin.
+            const { value, capture } = captureStderr(() => runWithTimeout(plugin, ctx, plugin.timeoutMs ?? timeoutMs), stderrMaxBytes);
+            emitStderr(plugin.id, capture);
+            return { plugin, result: value };
+        }
+        catch (err) {
+            emitStderr(plugin.id, err?.pluginStderr);
+            const message = (0, logger_1.redactString)(err instanceof Error ? err.message : String(err));
+            return {
+                plugin,
+                result: {
+                    passed: false,
+                    detail: `Plugin \`${plugin.id}\` threw an unexpected error: ${message}`,
+                    remediation: `Contact the plugin author to fix \`${plugin.id}\`.`,
+                },
+            };
+        }
+    });
+    // Build the checks array from plugin results.
+    const checks = pluginOutputs.map(({ plugin, result }) => {
+        const isCore = plugin.id.startsWith('trustbridge/');
+        return {
+            passed: result.passed,
+            label: isCore ? plugin.label : (0, markdown_1.escapeMarkdownInline)(plugin.label),
+            detail: isCore ? result.detail : (0, markdown_1.escapeMarkdownInline)(result.detail),
+        };
+    });
+    const valid = checks.every((c) => c.passed);
+    // Derive top-level ValidationResult fields from well-known plugin ids
+    // or from the context when the corresponding plugin is absent.
+    const accountFunded = deriveFlag(pluginOutputs, 'account-funded', ctx.account !== null);
+    const trustlineExists = deriveFlag(pluginOutputs, 'trustline', false);
+    const xlmReserveMet = deriveFlag(pluginOutputs, 'xlm-reserve', false);
+    const xlmBalance = ctx.account
+        ? (ctx.account.balances.find((b) => b.asset_type === 'native')?.balance ?? 'unknown')
+        : 'unknown';
+    // Collect remediation strings from failed plugins.
+    const remediationParts = pluginOutputs
+        .filter(({ result }) => !result.passed && result.remediation)
+        .map(({ plugin, result }) => {
+        const isCore = plugin.id.startsWith('trustbridge/');
+        return isCore ? result.remediation : (0, markdown_1.escapeMarkdownInline)(result.remediation);
+    });
+    const remediation = remediationParts.length > 0 ? remediationParts.join('\n\n') : undefined;
+    return {
+        valid,
+        accountFunded,
+        trustlineExists,
+        xlmBalance,
+        xlmReserveMet,
+        assetBalance: 'unknown',
+        assetBalanceMet: false,
+        checks,
+        remediation,
+        failedCheckLabels: checks.filter((c) => !c.passed).map((c) => {
+            const label = c.label.toLowerCase();
+            if (label.includes('horizon'))
+                return 'horizon_available';
+            if (label.includes('account funded') || label.includes('account-funded'))
+                return 'account_funded';
+            if (label.includes('trustline'))
+                return 'trustline';
+            if (label.includes('xlm') || label.includes('reserve'))
+                return 'xlm_reserve';
+            if (label.includes('kyc'))
+                return 'kyc';
+            if (label.includes('home domain'))
+                return 'home_domain';
+            return label.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+        }),
+    };
+}
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+/**
+ * Run a single plugin, enforcing a synchronous timeout boundary.
+ *
+ * Plugins are synchronous by contract, so we measure elapsed wall-clock
+ * time around `plugin.run(ctx)` and fail closed when the budget is
+ * exceeded. This keeps the runner deterministic and testable without
+ * introducing async plumbing into the plugin ABI.
+ */
+function runWithTimeout(plugin, ctx, timeoutMs) {
+    const startedAt = Date.now();
+    const result = plugin.run(ctx);
+    const elapsed = Date.now() - startedAt;
+    // External plugins are untyped at runtime. A malformed result (for example the
+    // Promise of an async run()) must fail the check, never pass or crash the run.
+    if (typeof result?.passed !== 'boolean' || typeof result.detail !== 'string') {
+        throw new TypeError('run() must synchronously return { passed: boolean, detail: string }');
+    }
+    if (elapsed > timeoutMs) {
+        return {
+            passed: false,
+            detail: `Plugin \`${plugin.id}\` timed out after ${timeoutMs}ms.`,
+            remediation: `Contact the plugin author to fix \`${plugin.id}\`.`,
+        };
+    }
+    return result;
+}
+/**
+ * Derive a boolean flag from the first plugin whose id ends with `suffix`.
+ * Falls back to `defaultValue` when no matching plugin is registered.
+ */
+function deriveFlag(outputs, suffix, defaultValue) {
+    const match = outputs.find(({ plugin }) => plugin.id.endsWith(suffix));
+    return match !== undefined ? match.result.passed : defaultValue;
+}
+/**
+ * Run external plugins and fold their outcome into the core result (Issue #1079).
+ *
+ * Only `checks`, `failedCheckLabels`, `remediation`, `valid` and `reasonCode`
+ * change: a plugin can fail an account the core checks passed, never the reverse.
+ * Mutates and returns `result`.
+ */
+function applyExternalPlugins(result, plugins, ctx, options = {}) {
+    if (plugins.length === 0)
+        return result;
+    const registry = new plugin_1.PluginRegistry();
+    for (const plugin of plugins)
+        registry.register(plugin);
+    const outcome = runPlugins(ctx, registry, options);
+    result.checks.push(...outcome.checks);
+    if (outcome.valid)
+        return result;
+    result.valid = false;
+    if (!result.reasonCode || result.reasonCode === 'SUCCESS')
+        result.reasonCode = 'FAILED';
+    result.failedCheckLabels = [
+        ...(result.failedCheckLabels ?? []),
+        ...(outcome.failedCheckLabels ?? []),
+    ];
+    result.remediation = [result.remediation, outcome.remediation].filter(Boolean).join('\n\n') || undefined;
+    return result;
+}
+
+
+/***/ }),
+
 /***/ 4504:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -70990,6 +73285,10 @@ exports.REASON_CODE_ISSUES_WRITE_MISSING = 'issues_write_missing';
  * it as an output before failing the job.
  */
 class PreflightError extends Error {
+    status;
+    /** Alias of `status`, kept for callers that read `statusCode`. */
+    statusCode;
+    reasonCode;
     constructor(message, status, reasonCode) {
         super(message);
         this.name = 'PreflightError';
@@ -71786,6 +74085,7 @@ exports.getProxyConfig = getProxyConfig;
 exports.shouldBypassProxy = shouldBypassProxy;
 exports.createProxyAgent = createProxyAgent;
 exports.createProxiedFetch = createProxiedFetch;
+exports.resolveOutboundFetch = resolveOutboundFetch;
 exports.getOctokitProxyOptions = getOctokitProxyOptions;
 exports.isTracingEnabled = isTracingEnabled;
 exports.getExporterType = getExporterType;
@@ -71977,7 +74277,7 @@ function createProxyAgent(targetUrl, config) {
     }
     try {
         const safeProxyUrl = redactProxyUrl(cfg.proxyUrl);
-        logger_1.logger.info('Creating proxy agent', {
+        logger_1.logger.debug('Creating proxy agent', {
             component: 'proxy',
             proxyUrl: safeProxyUrl,
             targetHost,
@@ -72015,6 +74315,17 @@ function createProxiedFetch(config) {
         const { default: fetch } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(26705)));
         return fetch(url, { ...init, agent });
     };
+}
+/**
+ * Fetch for outbound non-GitHub HTTP typed as the global `fetch` (Issue #1081).
+ *
+ * Routes through {@link createProxiedFetch} when a proxy is configured and
+ * otherwise defers to the global `fetch`, looked up per call. Proxied responses
+ * come from `node-fetch`, so `response.body` is a Node stream, not a web stream.
+ */
+function resolveOutboundFetch() {
+    const proxied = createProxiedFetch();
+    return proxied ?? ((...args) => globalThis.fetch(...args));
 }
 /**
  * Get Octokit options with proxy agent configured when needed.
@@ -72369,8 +74680,8 @@ async function exportOtlp(span) {
                             {
                                 name: span.name,
                                 kind: 1, // SPAN_KIND_INTERNAL
-                                startTimeUnixNano: String(span.startTimeMs * 1000000),
-                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1000000),
+                                startTimeUnixNano: String(span.startTimeMs * 1_000_000),
+                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1_000_000),
                                 status: {
                                     code: span.status === 'OK' ? 1 : span.status === 'ERROR' ? 2 : 0,
                                     message: span.error ?? '',
@@ -72664,6 +74975,7 @@ exports.annotateRateLimit = annotateRateLimit;
 exports.annotateFallback = annotateFallback;
 exports.annotateCircuitOpen = annotateCircuitOpen;
 exports.runCliCheck = runCliCheck;
+const proxy_1 = __nccwpck_require__(28903);
 const metrics_1 = __nccwpck_require__(35670);
 /**
  * Advanced retry and rate-limiting strategies for resilient API interactions.
@@ -72697,6 +75009,8 @@ const links_1 = __nccwpck_require__(73346);
 // Rate Budget Tracker
 // ---------------------------------------------------------------------------
 class RateBudgetExhaustedError extends Error {
+    statusCode;
+    retryable;
     constructor(message) {
         super(message);
         this.name = 'RateBudgetExhaustedError';
@@ -72706,9 +75020,10 @@ class RateBudgetExhaustedError extends Error {
 }
 exports.RateBudgetExhaustedError = RateBudgetExhaustedError;
 class RateBudgetTracker {
+    maxRequests;
+    count = 0;
     constructor(maxRequests) {
         this.maxRequests = maxRequests;
-        this.count = 0;
     }
     /**
      * Records a request. Throws RateBudgetExhaustedError if the budget is exceeded.
@@ -72757,6 +75072,10 @@ exports.DEFAULT_RETRY_POLICY = {
  * are idempotent; closing a circuit that was not open does nothing.
  */
 class CircuitOpenDurationTracker {
+    circuitName;
+    metrics;
+    now;
+    openedAt;
     constructor(circuitName, metrics = metrics_1.globalMetrics, now = Date.now) {
         this.circuitName = circuitName;
         this.metrics = metrics;
@@ -72885,6 +75204,10 @@ function sleep(ms) {
  * Simple rate limiter to throttle requests.
  */
 class RateLimiter {
+    tokens;
+    capacity;
+    refillRatePerSecond;
+    lastRefillTime;
     /**
      * Create a rate limiter with token bucket algorithm.
      * @param capacity Maximum number of tokens (requests allowed per refill window)
@@ -72979,7 +75302,7 @@ async function retryWithBackoff(fn, policy = exports.DEFAULT_RETRY_POLICY, shoul
     throw lastError;
 }
 /** Default cap for Retry-After driven cooldowns (5 minutes). */
-exports.DEFAULT_MAX_RETRY_AFTER_MS = 300000;
+exports.DEFAULT_MAX_RETRY_AFTER_MS = 300_000;
 /**
  * Validate a millisecond duration option. Throws a `RangeError` with a stable
  * message for negative, NaN, or infinite values so misconfiguration fails
@@ -73025,29 +75348,30 @@ function assertDurationMs(name, value) {
  * instead of expiring early.
  */
 class CircuitBreaker {
+    state = 'closed';
+    consecutiveFailures = 0;
+    consecutiveSuccesses = 0;
+    openedAt = null;
+    lastErrorClass = null;
+    /** Issue #920: epoch ms before which no probe may run (Retry-After floor). */
+    retryAfterUntil = null;
+    /** Issue #888: in-flight probe count while in half-open state. */
+    halfOpenProbesInFlight = 0;
+    /** Issue #888: total rejections due to probe budget exhaustion. */
+    halfOpenProbeBudgetExhaustedCount = 0;
+    /** Issue #888: total probes that completed (resolved or rejected) in half-open. */
+    halfOpenProbesCompleted = 0;
+    failureThreshold;
+    recoveryTimeoutMs;
+    successThreshold;
+    halfOpenMaxProbes;
+    maxRetryAfterMs;
+    now;
+    onStateChange;
+    onProbeBudgetExhausted;
     constructor(options = {}) {
-        this.state = 'closed';
-        this.consecutiveFailures = 0;
-        this.consecutiveSuccesses = 0;
-        this.openedAt = null;
-        this.lastErrorClass = null;
-        /** Issue #920: epoch ms before which no probe may run (Retry-After floor). */
-        this.retryAfterUntil = null;
-        /** Issue #888: in-flight probe count while in half-open state. */
-        this.halfOpenProbesInFlight = 0;
-        /** Issue #888: total rejections due to probe budget exhaustion. */
-        this.halfOpenProbeBudgetExhaustedCount = 0;
-        /** Issue #888: total probes that completed (resolved or rejected) in half-open. */
-        this.halfOpenProbesCompleted = 0;
-        /**
-         * One-shot flag: set by `_recordFailure` when the circuit was half-open at
-         * the time of the failure (and was re-opened). Used by the `finally` block
-         * in `execute` to know it should still decrement `halfOpenProbesInFlight`
-         * even though `this.state` is now `'open'` by the time `finally` runs.
-         */
-        this._wasHalfOpenBeforeFailure = false;
         this.failureThreshold = options.failureThreshold ?? 5;
-        this.recoveryTimeoutMs = assertDurationMs('recoveryTimeoutMs', options.recoveryTimeoutMs ?? 30000);
+        this.recoveryTimeoutMs = assertDurationMs('recoveryTimeoutMs', options.recoveryTimeoutMs ?? 30_000);
         this.maxRetryAfterMs = assertDurationMs('maxRetryAfterMs', options.maxRetryAfterMs ?? exports.DEFAULT_MAX_RETRY_AFTER_MS);
         if (options.now !== undefined && typeof options.now !== 'function') {
             throw new TypeError('CircuitBreaker option now must be a function returning epoch milliseconds.');
@@ -73144,6 +75468,13 @@ class CircuitBreaker {
             }
         }
     }
+    /**
+     * One-shot flag: set by `_recordFailure` when the circuit was half-open at
+     * the time of the failure (and was re-opened). Used by the `finally` block
+     * in `execute` to know it should still decrement `halfOpenProbesInFlight`
+     * even though `this.state` is now `'open'` by the time `finally` runs.
+     */
+    _wasHalfOpenBeforeFailure = false;
     /**
      * Force-reset the circuit to closed state. Useful in tests and for manual
      * operator intervention.
@@ -73331,6 +75662,12 @@ function errorClassOf(err) {
  * request was fast-failed without reaching the underlying operation.
  */
 class CircuitOpenError extends Error {
+    /**
+     * Issue #920: milliseconds until the breaker will admit a probe, when
+     * known. Callers can surface this as a hint ("retry in ~Ns") without
+     * guessing the recovery timeout.
+     */
+    remainingCooldownMs;
     constructor(message, remainingCooldownMs) {
         super(message);
         this.name = 'CircuitOpenError';
@@ -73435,7 +75772,7 @@ function annotateCircuitOpen(consecutiveFailures) {
  * console.log(result.message);
  * ```
  */
-async function runCliCheck(options, fetchFn = (url, init) => fetch(url, init)) {
+async function runCliCheck(options, fetchFn = (url, init) => (0, proxy_1.resolveOutboundFetch)()(url, init)) {
     const horizonUrl = options.horizonUrl ?? 'https://horizon.stellar.org';
     const secondaryUrl = options.secondaryHorizonUrl || (options.fallbackUrls && options.fallbackUrls[0]);
     const policy = {
@@ -73709,6 +76046,547 @@ class HttpMockMatrix {
     }
 }
 exports.HttpMockMatrix = HttpMockMatrix;
+
+
+/***/ }),
+
+/***/ 16260:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.matchesRosterPattern = matchesRosterPattern;
+exports.filterRosterAddressMap = filterRosterAddressMap;
+exports.isCsvFormulaCell = isCsvFormulaCell;
+exports.parseRosterCsv = parseRosterCsv;
+exports.assigneeLoginFromPayload = assigneeLoginFromPayload;
+exports.resolveAssigneeAddress = resolveAssigneeAddress;
+exports.fetchDashboardRoster = fetchDashboardRoster;
+const crypto = __importStar(__nccwpck_require__(76982));
+const inputs_1 = __nccwpck_require__(38422);
+const outputs_1 = __nccwpck_require__(7729);
+const validation_1 = __nccwpck_require__(24344);
+const checks_1 = __nccwpck_require__(42122);
+const MAX_ROSTER_SIZE_BYTES = 1024 * 1024; // 1 MB limit
+const MAX_PATTERN_LENGTH = 256;
+const MAX_WILDCARDS = 32;
+function validateRosterPattern(pattern) {
+    const normalized = normalizeRosterAddress(pattern);
+    if (normalized.length > MAX_PATTERN_LENGTH)
+        throw new Error('Roster pattern exceeds the 256-character limit.');
+    const wildcards = (normalized.match(/[?*]/g) ?? []).length;
+    if (wildcards > MAX_WILDCARDS)
+        throw new Error('Roster pattern exceeds the 32-wildcard limit.');
+    return normalized;
+}
+/** Linear-time glob matcher. It does not compile user input into a RegExp. */
+function matchesRosterPattern(value, pattern) {
+    const text = normalizeRosterAddress(value);
+    const glob = validateRosterPattern(pattern);
+    let i = 0;
+    let j = 0;
+    let star = -1;
+    let mark = 0;
+    while (i < text.length) {
+        if (j < glob.length && (glob[j] === '?' || glob[j] === text[i])) {
+            i++;
+            j++;
+            continue;
+        }
+        if (j < glob.length && glob[j] === '*') {
+            star = j++;
+            mark = i;
+            continue;
+        }
+        if (star !== -1) {
+            j = star + 1;
+            i = ++mark;
+            continue;
+        }
+        return false;
+    }
+    while (j < glob.length && glob[j] === '*')
+        j++;
+    return j === glob.length;
+}
+function matchesAny(value, patterns) {
+    return patterns.some((pattern) => matchesRosterPattern(value, pattern));
+}
+function normalizeRosterAddress(address) {
+    return address.trim().toLowerCase();
+}
+/**
+ * Filter a batch assignee address map against roster allowlist/denylist entries.
+ *
+ * - Allowlist: when non-empty, only entries whose address is in the allowlist are kept.
+ * - Denylist: entries whose address is in the denylist are always removed.
+ * - Denylist takes precedence over allowlist.
+ * - Empty allowlist means "allow all" (subject to denylist).
+ * - Empty map returns an empty map.
+ * - Matching is case-insensitive and whitespace-trimmed.
+ */
+function filterRosterAddressMap(addressMap, options = {}) {
+    const allowlist = (options.allowlist ?? []).map(validateRosterPattern).filter(Boolean);
+    const denylist = (options.denylist ?? []).map(validateRosterPattern).filter(Boolean);
+    const result = {};
+    for (const [key, value] of Object.entries(addressMap)) {
+        const normalized = normalizeRosterAddress(value);
+        if (matchesAny(normalized, denylist))
+            continue;
+        if (allowlist.length > 0 && !matchesAny(normalized, allowlist))
+            continue;
+        result[key] = value;
+    }
+    return result;
+}
+// ---------------------------------------------------------------------------
+// CSV roster import (Issue #798)
+// ---------------------------------------------------------------------------
+/** Maximum rows listed per category in {@link RosterCsvImportResult.summaryMarkdown}. */
+const MAX_SUMMARY_ROWS_LISTED = 20;
+/** Header column names recognised as the GitHub login/username column (case-insensitive). */
+const LOGIN_HEADER_NAMES = new Set(['login', 'username', 'github', 'github_username', 'assignee']);
+/** Header column names recognised as the Stellar address column (case-insensitive). */
+const ADDRESS_HEADER_NAMES = new Set(['address', 'stellar_address', 'wallet', 'account', 'g_address']);
+/**
+ * Split one CSV record into trimmed cells (Issue #953).
+ *
+ * Accepted dialect (RFC 4180 subset, what Excel / Google Sheets export):
+ * - Comma delimiter.
+ * - Optional double quotes around a cell; a quoted cell may contain commas
+ *   (`"Doe, Jane"`) and escaped quotes written as `""`.
+ * - Surrounding whitespace outside quotes is trimmed.
+ *
+ * Records are split on CRLF, CR or LF before this is called, so multi-line
+ * quoted cells are not supported (a roster never needs them).
+ *
+ * @throws If a quoted cell is not terminated on the same line.
+ */
+function splitCsvLine(line) {
+    const cells = [];
+    let i = 0;
+    const n = line.length;
+    for (;;) {
+        while (i < n && (line[i] === ' ' || line[i] === '\t'))
+            i++;
+        let cell = '';
+        if (line[i] === '"') {
+            i++;
+            let closed = false;
+            while (i < n) {
+                if (line[i] === '"') {
+                    if (line[i + 1] === '"') {
+                        cell += '"';
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    closed = true;
+                    break;
+                }
+                cell += line[i++];
+            }
+            if (!closed) {
+                throw new Error('Roster CSV has an unterminated quoted field.');
+            }
+            while (i < n && line[i] !== ',')
+                i++;
+        }
+        else {
+            while (i < n && line[i] !== ',')
+                cell += line[i++];
+        }
+        cells.push(cell.trim());
+        if (i >= n)
+            break;
+        i++; // skip comma
+    }
+    return cells;
+}
+/**
+ * True when a cell starts with a spreadsheet formula trigger (`=`, `+`, `-`,
+ * `@`, tab or CR). Such cells are rejected rather than imported so an
+ * Excel-exported roster can never smuggle a formula (CSV injection) into
+ * downstream reports (Issue #953).
+ */
+function isCsvFormulaCell(cell) {
+    return /^[=+\-@\t\r]/.test(cell);
+}
+/** Column count of a record, tolerating a malformed row (rejected later). */
+function countCsvColumns(line) {
+    try {
+        return splitCsvLine(line).length;
+    }
+    catch {
+        return line.split(',').length;
+    }
+}
+/** UTF-8 byte order mark that Excel prepends to "CSV UTF-8" exports. */
+const UTF8_BOM = '\uFEFF';
+/** True when `cells` looks like a header row naming known login/address columns. */
+function looksLikeHeaderRow(cells) {
+    return cells.some((cell) => LOGIN_HEADER_NAMES.has(cell.toLowerCase()) || ADDRESS_HEADER_NAMES.has(cell.toLowerCase()));
+}
+/**
+ * Locate the login and address column indices.
+ *
+ * With a recognised header row, columns are matched by name (order-
+ * independent). Without one, a single-column CSV is treated as
+ * address-only; a multi-column CSV assumes `login,address` order, matching
+ * the shape documented in docs/USAGE.md.
+ */
+function resolveColumns(headerCells, columnCount) {
+    if (headerCells) {
+        const lower = headerCells.map((c) => c.toLowerCase());
+        const loginIndex = lower.findIndex((c) => LOGIN_HEADER_NAMES.has(c));
+        const addressIndex = lower.findIndex((c) => ADDRESS_HEADER_NAMES.has(c));
+        if (addressIndex === -1) {
+            throw new Error('Roster CSV header row does not name an address column. ' +
+                `Expected one of: ${[...ADDRESS_HEADER_NAMES].join(', ')}.`);
+        }
+        return { loginIndex: loginIndex === -1 ? null : loginIndex, addressIndex };
+    }
+    if (columnCount <= 1) {
+        return { loginIndex: null, addressIndex: 0 };
+    }
+    return { loginIndex: 0, addressIndex: 1 };
+}
+/**
+ * Parse a CSV roster of Stellar addresses (optionally paired with GitHub
+ * logins) into a validated, de-duplicated roster plus a rejection summary
+ * (Issue #798).
+ *
+ * Accepted shapes (header row optional, detected automatically):
+ * - Single column: one address per line.
+ * - Two columns: `login,address` (or `address,login` via a named header).
+ *
+ * Validation rules:
+ * - Blank lines are skipped.
+ * - A row whose address column fails `isValidStellarAddress` (StrKey
+ *   checksum validation for G-addresses, structural validation for
+ *   C-addresses) is rejected into `invalid` and excluded from the roster.
+ * - A row whose address duplicates an earlier *valid* row's address
+ *   (case-insensitive, matching `normalizeRosterAddress`) is rejected into
+ *   `duplicates` — the first occurrence wins and stays in the roster.
+ * - Only genuinely empty input, or input with zero data rows, throws; a
+ *   roster with some bad rows among good ones still returns a usable
+ *   (partial) roster plus a complete rejection report, so one typo does not
+ *   block an entire Wave payout batch.
+ *
+ * @param csvText Raw CSV file contents.
+ * @throws If `csvText` is empty/whitespace-only, contains no data rows, or
+ *         has a header row that does not name a recognised address column.
+ */
+function parseRosterCsv(csvText) {
+    const trimmedInput = (csvText ?? '').trim();
+    if (!trimmedInput) {
+        throw new Error('Roster CSV is empty. Provide at least a header row and one address row.');
+    }
+    // Excel "CSV UTF-8" exports start with a BOM, which would otherwise glue
+    // itself onto the first header cell and hide the header (Issue #953).
+    const withoutBom = csvText.startsWith(UTF8_BOM) ? csvText.slice(1) : csvText;
+    const rawLines = withoutBom.split(/\r\n|\r|\n/);
+    // (line numbers are 1-based against the original, un-trimmed input)
+    const nonBlankLineNumbers = [];
+    rawLines.forEach((line, i) => {
+        if (line.trim().length > 0)
+            nonBlankLineNumbers.push(i + 1);
+    });
+    if (nonBlankLineNumbers.length === 0) {
+        throw new Error('Roster CSV contains no non-empty lines.');
+    }
+    let firstDataLineIndex = 0;
+    const firstCells = splitCsvLine(rawLines[nonBlankLineNumbers[0] - 1]);
+    const hasHeader = looksLikeHeaderRow(firstCells);
+    if (hasHeader) {
+        firstDataLineIndex = 1;
+    }
+    const dataLineNumbers = nonBlankLineNumbers.slice(firstDataLineIndex);
+    if (dataLineNumbers.length === 0) {
+        throw new Error('Roster CSV has a header row but no data rows.');
+    }
+    const { loginIndex, addressIndex } = resolveColumns(hasHeader ? firstCells : null, countCsvColumns(rawLines[dataLineNumbers[0] - 1]));
+    const addressMap = {};
+    const addresses = [];
+    const duplicates = [];
+    const invalid = [];
+    const seenAddresses = new Map();
+    for (const lineNumber of dataLineNumbers) {
+        const raw = rawLines[lineNumber - 1];
+        let cells;
+        try {
+            cells = splitCsvLine(raw);
+        }
+        catch (err) {
+            invalid.push({ lineNumber, raw, reason: err instanceof Error ? err.message : String(err) });
+            continue;
+        }
+        const formulaCell = cells.find(isCsvFormulaCell);
+        if (formulaCell !== undefined) {
+            invalid.push({
+                lineNumber,
+                raw,
+                reason: 'Row contains a spreadsheet formula cell (starts with =, +, -, @); formulas are rejected.',
+            });
+            continue;
+        }
+        const address = (cells[addressIndex] ?? '').trim();
+        const login = loginIndex !== null ? (cells[loginIndex] ?? '').trim() : '';
+        if (!address) {
+            invalid.push({ lineNumber, raw, reason: 'Address column is empty.' });
+            continue;
+        }
+        if (!(0, checks_1.isValidStellarAddress)(address)) {
+            invalid.push({
+                lineNumber,
+                raw,
+                reason: `"${address}" is not a valid Stellar G- or C-address (StrKey checksum failed).`,
+            });
+            continue;
+        }
+        const normalized = normalizeRosterAddress(address);
+        const existing = seenAddresses.get(normalized);
+        if (existing) {
+            duplicates.push({ address, firstLineNumber: existing.lineNumber, lineNumber });
+            continue;
+        }
+        seenAddresses.set(normalized, { address, lineNumber });
+        addresses.push(address);
+        if (login) {
+            addressMap[login.toLowerCase()] = address;
+        }
+    }
+    const summary = {
+        totalDataRows: dataLineNumbers.length,
+        validCount: addresses.length,
+        duplicateCount: duplicates.length,
+        invalidCount: invalid.length,
+    };
+    const summaryMarkdown = buildRosterCsvSummaryMarkdown(summary, duplicates, invalid);
+    return { addressMap, addresses, duplicates, invalid, summary, summaryMarkdown };
+}
+/** Render the Markdown summary for a parsed roster CSV (Issue #798). */
+function buildRosterCsvSummaryMarkdown(summary, duplicates, invalid) {
+    const lines = [
+        '### Roster CSV import summary',
+        '',
+        `- Rows read: **${summary.totalDataRows}**`,
+        `- Valid, unique addresses: **${summary.validCount}**`,
+        `- Rejected duplicates: **${summary.duplicateCount}**`,
+        `- Rejected invalid addresses: **${summary.invalidCount}**`,
+    ];
+    if (duplicates.length > 0) {
+        lines.push('', '**Duplicate addresses (first occurrence kept):**');
+        for (const dup of duplicates.slice(0, MAX_SUMMARY_ROWS_LISTED)) {
+            lines.push(`- Line ${dup.lineNumber}: \`${dup.address}\` already seen at line ${dup.firstLineNumber}`);
+        }
+        if (duplicates.length > MAX_SUMMARY_ROWS_LISTED) {
+            lines.push(`- _…and ${duplicates.length - MAX_SUMMARY_ROWS_LISTED} more duplicate row(s)._`);
+        }
+    }
+    if (invalid.length > 0) {
+        lines.push('', '**Invalid rows (excluded from the roster):**');
+        for (const row of invalid.slice(0, MAX_SUMMARY_ROWS_LISTED)) {
+            lines.push(`- Line ${row.lineNumber}: ${row.reason}`);
+        }
+        if (invalid.length > MAX_SUMMARY_ROWS_LISTED) {
+            lines.push(`- _…and ${invalid.length - MAX_SUMMARY_ROWS_LISTED} more invalid row(s)._`);
+        }
+    }
+    return lines.join('\n');
+}
+/** Assignee login from the event: the assigned user, else the first issue/PR assignee. */
+function assigneeLoginFromPayload(payload) {
+    const p = (payload ?? {});
+    const subject = p.issue ?? p.pull_request;
+    return p.assignee?.login || subject?.assignee?.login || subject?.assignees?.[0]?.login || undefined;
+}
+/**
+ * Pick the address to validate (Issue #1076). Precedence:
+ * dashboard roster > `assignee_address_map` > `stellar_address_input`.
+ *
+ * When the assignee is in neither map, the direct input is used if present;
+ * otherwise this throws the `resolveAddressFromAssigneeMap` error.
+ */
+function resolveAssigneeAddress(sources) {
+    const login = (sources.assigneeLogin ?? '').trim().toLowerCase();
+    const lookup = (map) => map && login && Object.prototype.hasOwnProperty.call(map, login) ? map[login].trim() : '';
+    // Highest precedence first; buildConflictReport treats entry 0 as the winner.
+    const candidates = [
+        { source: 'dashboard_roster', value: lookup(sources.dashboardRoster) },
+        { source: 'assignee_map', value: lookup(sources.assigneeMap) },
+        { source: 'workflow_input', value: sources.directInput.trim() },
+    ].filter((c) => c.value !== '');
+    const conflictReport = (0, outputs_1.buildConflictReport)({ stellar_address: candidates }, { privacyMode: true });
+    const winner = candidates[0];
+    if (winner)
+        return { address: winner.value, source: winner.source, conflictReport };
+    const mapsConfigured = sources.dashboardRoster !== undefined || sources.assigneeMap !== undefined;
+    const address = mapsConfigured ? (0, inputs_1.resolveAddressFromAssigneeMap)({}, sources.assigneeLogin) : '';
+    return { address, source: 'workflow_input', conflictReport };
+}
+async function fetchDashboardRoster(url, secret, timeoutMs, allowHttp = false, fetchFn = fetch) {
+    const trimmedUrl = url.trim();
+    if (!trimmedUrl) {
+        throw new Error('Dashboard roster URL cannot be empty.');
+    }
+    const ssrfCheck = (0, validation_1.validateSsrfSafeUrl)(trimmedUrl, 'dashboard_roster_url', { allowHttp });
+    if (!ssrfCheck.valid) {
+        throw new Error(`Dashboard roster URL failed security validation: ${ssrfCheck.errors.join(', ')}`);
+    }
+    const timestamp = Date.now().toString();
+    const signature = secret
+        ? crypto.createHmac('sha256', secret).update(timestamp).digest('hex')
+        : '';
+    const headers = {
+        'Accept': 'application/json',
+    };
+    if (signature) {
+        headers['X-TrustBridge-Timestamp'] = timestamp;
+        headers['X-TrustBridge-Signature'] = `sha256=${signature}`;
+    }
+    let currentResponse;
+    let targetUrl = trimmedUrl;
+    let redirects = 0;
+    while (true) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            currentResponse = await fetchFn(targetUrl, {
+                method: 'GET',
+                headers,
+                signal: controller.signal,
+                redirect: 'manual', // We handle redirects manually for SSRF validation
+            });
+        }
+        catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            throw new Error(`Failed to fetch dashboard roster: ${msg}`);
+        }
+        finally {
+            clearTimeout(timeoutId);
+        }
+        if ([301, 302, 303, 307, 308].includes(currentResponse.status)) {
+            if (redirects >= 5)
+                throw new Error('Too many redirects');
+            redirects++;
+            const location = currentResponse.headers.get('location');
+            if (!location)
+                throw new Error('Redirect missing location');
+            const redirectUrl = new URL(location, targetUrl).toString();
+            const redirectSsrf = (0, validation_1.validateSsrfSafeUrl)(redirectUrl, 'dashboard_roster_redirect', { allowHttp });
+            if (!redirectSsrf.valid) {
+                throw new Error(`Dashboard roster redirect failed security validation: ${redirectSsrf.errors.join(', ')}`);
+            }
+            targetUrl = redirectUrl;
+            continue;
+        }
+        break;
+    }
+    if (!currentResponse.ok) {
+        throw new Error(`Dashboard roster returned HTTP ${currentResponse.status}`);
+    }
+    if (!currentResponse.body) {
+        throw new Error('Response body is empty');
+    }
+    // Stream body to enforce size limit safely
+    const body = currentResponse.body;
+    let receivedBytes = 0;
+    const chunks = [];
+    if (body && typeof body.getReader === 'function') {
+        // Web Streams API
+        const reader = body.getReader();
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done)
+                    break;
+                if (value) {
+                    receivedBytes += value.length;
+                    if (receivedBytes > MAX_ROSTER_SIZE_BYTES) {
+                        throw new Error('Response exceeded size limit');
+                    }
+                    chunks.push(value);
+                }
+            }
+        }
+        finally {
+            reader.releaseLock();
+        }
+    }
+    else if (body && typeof body[Symbol.asyncIterator] === 'function') {
+        // Node streams or other AsyncIterables
+        for await (const chunk of body) {
+            const data = chunk instanceof Uint8Array ? chunk : Buffer.from(chunk);
+            receivedBytes += data.length;
+            if (receivedBytes > MAX_ROSTER_SIZE_BYTES) {
+                throw new Error('Response exceeded size limit');
+            }
+            chunks.push(data);
+        }
+    }
+    else {
+        // Fallback to arrayBuffer if no streaming is available
+        const buffer = await currentResponse.arrayBuffer();
+        if (buffer.byteLength > MAX_ROSTER_SIZE_BYTES) {
+            throw new Error('Response exceeded size limit');
+        }
+        chunks.push(new Uint8Array(buffer));
+    }
+    const text = Buffer.concat(chunks).toString('utf-8');
+    let parsed;
+    try {
+        parsed = JSON.parse(text);
+    }
+    catch {
+        throw new Error('Dashboard roster returned invalid JSON');
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Dashboard roster JSON must be an object');
+    }
+    const result = {};
+    for (const [key, value] of Object.entries(parsed)) {
+        if (typeof value !== 'string') {
+            throw new Error(`Dashboard roster entry for "${key}" must be a string Stellar G-address.`);
+        }
+        result[key.trim().toLowerCase()] = value.trim();
+    }
+    return result;
+}
 
 
 /***/ }),
@@ -74506,6 +77384,7 @@ function validateSarifSchema(sarif) {
 }
 /** Thrown by {@link writeSarifFile} when the document fails schema validation. */
 class SarifValidationError extends Error {
+    violations;
     constructor(violations) {
         super(`SARIF output failed SARIF 2.1.0 schema validation (${violations.length} violation(s)): ${violations.join('; ')}`);
         this.violations = violations;
@@ -75466,7 +78345,9 @@ exports.isSSRFBlocked = isSSRFBlocked;
 exports.checkResolvedAddresses = checkResolvedAddresses;
 exports.validateSSRFSafeUrl = validateSSRFSafeUrl;
 exports.fetchSSRFSafe = fetchSSRFSafe;
-const dns_1 = __nccwpck_require__(49869);
+const stream_1 = __nccwpck_require__(2203);
+const proxy_1 = __nccwpck_require__(28903);
+const dns_1 = __nccwpck_require__(72250);
 const net_1 = __nccwpck_require__(69278);
 /**
  * SSRF blocklist: IP ranges that should never be fetched from inside a
@@ -75735,6 +78616,19 @@ async function checkResolvedAddresses(hostname, lookup = exports.defaultSSRFDnsL
     }
     return { blocked: false };
 }
+/** Reader over a web stream (global fetch) or a Node stream (proxied node-fetch). */
+function getBodyReader(body) {
+    if (!body)
+        return undefined;
+    if (typeof body.getReader === 'function') {
+        return body.getReader();
+    }
+    if (typeof body.pipe === 'function') {
+        const web = stream_1.Readable.toWeb(body);
+        return web.getReader();
+    }
+    return undefined;
+}
 /**
  * Validate that a URL is safe for SSRF-protected HTTP fetch.
  *
@@ -75822,7 +78716,7 @@ async function fetchSSRFSafe(urlStr, options = {}) {
         try {
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), timeoutMs);
-            const response = await fetch(currentUrl, {
+            const response = await (0, proxy_1.resolveOutboundFetch)()(currentUrl, {
                 signal: controller.signal,
                 redirect: 'manual',
                 headers: {
@@ -75898,7 +78792,7 @@ async function fetchSSRFSafe(urlStr, options = {}) {
                     status: response.status,
                 };
             }
-            const reader = response.body?.getReader();
+            const reader = getBodyReader(response.body);
             if (!reader) {
                 return { ok: false, error: 'Response body is not readable', status: response.status };
             }
@@ -76336,6 +79230,13 @@ function formatJobSummaryMarkdownRaw(report, options = {}) {
         `| Total errors | ${report.totalErrors} |`,
         `| Average latency | ${report.latencyMs === null ? '_none recorded_' : `${report.latencyMs.toFixed(1)} ms`} |`,
         ...(report.jobOutcome ? [`| Job outcome | ${report.jobOutcome} |`] : []),
+        ...(report.ledgerFreshness
+            ? [
+                `| Ledger freshness | ${report.ledgerFreshness.status}` +
+                    `${report.ledgerFreshness.lagSeconds === null ? '' : ` (lag ${report.ledgerFreshness.lagSeconds.toFixed(1)} s)`}` +
+                    `${report.ledgerFreshness.blocked ? ', run blocked' : ''} |`,
+            ]
+            : []),
     ];
     const failureCodes = report.failureCodes.length > 0
         ? [`| Failure codes | ${report.failureCodes.map((code) => `HTTP ${code}`).join(', ')} |`]
@@ -76466,6 +79367,7 @@ exports.MAX_TEMPLATE_RENDERED_BYTES = 16 * 1024; // 16 KB
 exports.MAX_TEMPLATE_PLACEHOLDERS = 200;
 /** Error thrown when a template breaches a rendering limit (Issue #905). */
 class TemplateRenderError extends Error {
+    code;
     constructor(code, message) {
         super(`[${code}] ${message}`);
         this.name = 'TemplateRenderError';
@@ -76863,12 +79765,12 @@ function buildTomlFinalHostAliasKey(target) {
     return `toml-final-host:${normalizeTomlRequestUrl(target)}`;
 }
 /** Default stellar.toml cache TTL (1 hour), mirrors action.yml. */
-exports.DEFAULT_STELLAR_TOML_CACHE_TTL_MS = 3600000;
+exports.DEFAULT_STELLAR_TOML_CACHE_TTL_MS = 3_600_000;
 /**
  * Upper bound on the stellar.toml cache TTL (24 hours). Larger values are
  * clamped so a typo cannot keep a poisoned entry alive indefinitely.
  */
-exports.MAX_STELLAR_TOML_CACHE_TTL_MS = 86400000;
+exports.MAX_STELLAR_TOML_CACHE_TTL_MS = 86_400_000;
 /**
  * Hard ceiling on a stellar.toml body (256 KB). `maxBodyBytes` may lower the
  * cap but can never raise it, so a misconfiguration cannot turn the fetch
@@ -77223,6 +80125,7 @@ exports.traceCommentPost = traceCommentPost;
 exports.traceWebhookDeliver = traceWebhookDeliver;
 exports.traceActionRun = traceActionRun;
 exports.emitTraceSummary = emitTraceSummary;
+const proxy_1 = __nccwpck_require__(28903);
 const core = __importStar(__nccwpck_require__(37484));
 const logger_1 = __nccwpck_require__(86999);
 // ---------------------------------------------------------------------------
@@ -77652,8 +80555,8 @@ async function exportOtlp(span) {
                             {
                                 name: span.name,
                                 kind: 1, // SPAN_KIND_INTERNAL
-                                startTimeUnixNano: String(span.startTimeMs * 1000000),
-                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1000000),
+                                startTimeUnixNano: String(span.startTimeMs * 1_000_000),
+                                endTimeUnixNano: String((span.startTimeMs + span.durationMs) * 1_000_000),
                                 status: {
                                     code: span.status === 'OK' ? 1 : span.status === 'ERROR' ? 2 : 0,
                                     message: span.error ?? '',
@@ -77674,7 +80577,7 @@ async function exportOtlp(span) {
         ],
     };
     const url = endpoint.replace(/\/$/, '') + '/v1/traces';
-    await fetch(url, {
+    await (0, proxy_1.resolveOutboundFetch)()(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(otlpPayload),
@@ -78526,6 +81429,973 @@ function computeEffectiveReserveRequirement(configuredMinXlmReserve, state, opti
 
 /***/ }),
 
+/***/ 28378:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+/**
+ * Signed dashboard webhook support for TrustBridge Action (Issue #101).
+ *
+ * Provides optional HMAC-SHA256 signed webhook notifications to a consumer
+ * dashboard or external endpoint after every validation run. The feature is
+ * fully opt-in: when `webhook_url` is not configured the call path is never
+ * entered and comment posting is unaffected.
+ *
+ * ## Security design
+ * - Payloads are signed with HMAC-SHA256 using a shared secret supplied via
+ *   `webhook_secret`. The signature is included as the
+ *   `X-TrustBridge-Signature` HTTP header in the format
+ *   `sha256=<hex-digest>`.
+ * - The secret is **never** logged or embedded in comments. Log lines that
+ *   reference the webhook only emit the URL (host-only, path redacted) and
+ *   structural payload fields.
+ * - Webhook failures are isolated: errors are caught, logged as warnings,
+ *   and never propagate to the comment-posting or validation-result paths.
+ * - A configurable timeout (`webhook_timeout_ms`, default 5 000 ms) prevents
+ *   a slow receiver from stalling the action.
+ * - The serialized body is capped at `WEBHOOK_MAX_BODY_BYTES` (Issue #894).
+ *   Oversized payloads are truncated deterministically (trailing `assets[]`
+ *   entries, then trailing `result.checks[]` entries) and marked with
+ *   `truncated: true` plus a `dropped_fields` list, so the receiver never
+ *   silently loses the payout signal to a rejected body.
+ *
+ * ## Payload schema
+ * ```json
+ * {
+ *   "schema_version": "1",
+ *   "event": "validation_complete",
+ *   "timestamp": "<ISO-8601>",
+ *   "repository": "<owner/repo>",
+ *   "issue_number": <number | null>,
+ *   "stellar_address": "<redacted first-4…last-4>",
+ *   "result": {
+ *     "valid": <boolean>,
+ *     "account_funded": <boolean>,
+ *     "trustline_exists": <boolean>,
+ *     "xlm_balance": "<string>",
+ *     "checks": [{ "label": "<string>", "passed": <boolean> }]
+ *   },
+ *   "assets": [                                  // optional, additive (Issue #676)
+ *     {
+ *       "asset_code": "<string>",
+ *       "asset_issuer": "<redacted first-4…last-4>",
+ *       "primary": <boolean>,
+ *       "trustline_exists": <boolean>,
+ *       "clawback_enabled": <boolean>,
+ *       "reason_code": "SUCCESS" | "TRUSTLINE_MISSING" | "CLAWBACK_BLOCKED"
+ *     }
+ *   ]
+ * }
+ * ```
+ *
+ * ## OIDC mode (Issue #674)
+ * When `authMode` is `'oidc'` the webhook is **never** sent without an
+ * `Authorization: Bearer` header. A failed or empty ID-token mint fails the
+ * step via `core.setFailed` and skips delivery — there is no HMAC or unsigned
+ * fallback.
+ */
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WEBHOOK_MAX_IGNORED_FIELDS_LISTED = exports.WEBHOOK_CONSUMER_ERROR_CODES = exports.WEBHOOK_SUPPORTED_SCHEMA_VERSIONS = exports.WEBHOOK_STELLAR_ADDRESS_PATTERN = exports.WEBHOOK_REPOSITORY_PATTERN = exports.WEBHOOK_ASSET_REASON_CODES = exports.WEBHOOK_ASSET_OPTIONAL_FIELDS = exports.WEBHOOK_ASSET_REQUIRED_FIELDS = exports.WEBHOOK_PAYLOAD_OPTIONAL_FIELDS = exports.WEBHOOK_CHECK_REQUIRED_FIELDS = exports.WEBHOOK_RESULT_REQUIRED_FIELDS = exports.WEBHOOK_PAYLOAD_REQUIRED_FIELDS = exports.WEBHOOK_SIZE_REASON_CODES = exports.WEBHOOK_SIZE_LIMIT_EXCEEDED = exports.WEBHOOK_PAYLOAD_TRUNCATED = exports.WEBHOOK_TRUNCATABLE_FIELDS = exports.WEBHOOK_MAX_BODY_BYTES = exports.WEBHOOK_SCHEMA_VERSION = exports.WEBHOOK_MAX_ASSETS = exports.WEBHOOK_PREVIOUS_SIGNATURE_HEADER = exports.WEBHOOK_SIGNATURE_HEADER = exports.OIDC_RUNTIME_ENV_VARS = exports.OIDC_MIN_GHES_VERSION = exports.GHES_OIDC_ISSUER_PATH = exports.GITHUB_COM_OIDC_ISSUER = exports.OIDC_REQUIRED_PERMISSION = exports.DEFAULT_OIDC_AUDIENCE = void 0;
+exports.resolveOidcIssuer = resolveOidcIssuer;
+exports.resolveWebhookConfig = resolveWebhookConfig;
+exports.listenForRunnerCancellation = listenForRunnerCancellation;
+exports.computeWebhookSignature = computeWebhookSignature;
+exports.verifyWebhookSignature = verifyWebhookSignature;
+exports.verifyWebhookSignatureWithRotation = verifyWebhookSignatureWithRotation;
+exports.buildWebhookSignatureHeaders = buildWebhookSignatureHeaders;
+exports.buildWebhookPayload = buildWebhookPayload;
+exports.enforceWebhookPayloadSize = enforceWebhookPayloadSize;
+exports.validateWebhookPayload = validateWebhookPayload;
+exports.readWebhookPayloadForConsumer = readWebhookPayloadForConsumer;
+exports.deliverWebhook = deliverWebhook;
+exports.describeOidcMintFailure = describeOidcMintFailure;
+exports.sendWebhookNotification = sendWebhookNotification;
+const proxy_1 = __nccwpck_require__(28903);
+const crypto = __importStar(__nccwpck_require__(76982));
+const core = __importStar(__nccwpck_require__(37484));
+const logger_1 = __nccwpck_require__(86999);
+const reasonCodes_1 = __nccwpck_require__(86233);
+const tracing_1 = __nccwpck_require__(77145);
+const outputs_1 = __nccwpck_require__(7729);
+const validation_1 = __nccwpck_require__(24344);
+// ---------------------------------------------------------------------------
+// OIDC constants (Issue #677)
+//
+// docs/GHES_COMPATIBILITY.md renders these values in its OIDC webhook matrix,
+// and __tests__/ghes-oidc-matrix.test.ts locks the doc against them, so a
+// change here fails CI until the documentation is updated too.
+// ---------------------------------------------------------------------------
+/** Default `webhook_oidc_audience` (the `aud` claim of the minted token). */
+exports.DEFAULT_OIDC_AUDIENCE = 'trustbridge-dashboard';
+/** Workflow permission required for `core.getIDToken`. */
+exports.OIDC_REQUIRED_PERMISSION = 'id-token: write';
+/** `iss` claim of Actions OIDC tokens minted on github.com. */
+exports.GITHUB_COM_OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
+/** Path appended to the GHES host to form its OIDC issuer (`https://HOSTNAME/_services/token`). */
+exports.GHES_OIDC_ISSUER_PATH = '/_services/token';
+/** Oldest GHES release TrustBridge documents as supporting `webhook_auth_mode: oidc`. */
+exports.OIDC_MIN_GHES_VERSION = '3.8';
+/**
+ * Runner environment variables `core.getIDToken` reads. They are only present
+ * when the job has `id-token: write`; their absence is what produces the
+ * "OIDC token minting failed" warning.
+ */
+exports.OIDC_RUNTIME_ENV_VARS = [
+    'ACTIONS_ID_TOKEN_REQUEST_URL',
+    'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+];
+/**
+ * Resolve the `iss` claim a receiver must trust for tokens minted by this
+ * workflow run.
+ *
+ * `serverUrl` is `GITHUB_SERVER_URL` (`https://github.com` on github.com,
+ * `https://HOSTNAME` on GHES). GHES instances issue tokens from
+ * `https://HOSTNAME/_services/token` instead of the github.com issuer.
+ */
+function resolveOidcIssuer(serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com') {
+    const trimmed = serverUrl.trim().replace(/\/+$/, '');
+    let host = '';
+    try {
+        host = new URL(trimmed).hostname.toLowerCase();
+    }
+    catch {
+        return exports.GITHUB_COM_OIDC_ISSUER;
+    }
+    if (host === 'github.com' || host === 'www.github.com') {
+        return exports.GITHUB_COM_OIDC_ISSUER;
+    }
+    return `${trimmed}${exports.GHES_OIDC_ISSUER_PATH}`;
+}
+/**
+ * Validate the raw webhook inputs (Issue #1075). Returns `undefined` when
+ * `webhook_url` is empty. Throws on a non-HTTPS/private URL or an unknown auth
+ * mode so a typo can never downgrade OIDC to HMAC.
+ */
+function resolveWebhookConfig(raw) {
+    const webhookUrl = raw.url.trim();
+    if (!webhookUrl)
+        return undefined;
+    if (!(0, validation_1.validateSsrfSafeUrl)(webhookUrl, 'webhook_url').valid) {
+        // The URL itself may embed a token, so it is never echoed.
+        throw new Error('webhook_url must be a valid https URL that does not target a private or loopback host.');
+    }
+    const authMode = raw.authMode.trim().toLowerCase() || 'hmac';
+    if (authMode !== 'hmac' && authMode !== 'oidc') {
+        throw new Error(`webhook_auth_mode must be one of "hmac" or "oidc". Received: "${raw.authMode}"`);
+    }
+    return {
+        webhookUrl,
+        webhookSecret: raw.secret || undefined,
+        webhookSecretPrevious: raw.secretPrevious || undefined,
+        timeoutMs: raw.timeoutMs,
+        authMode,
+        oidcAudience: raw.oidcAudience.trim() || exports.DEFAULT_OIDC_AUDIENCE,
+    };
+}
+/** Bridge Actions runner termination signals to the in-flight webhook request. */
+function listenForRunnerCancellation(controller, signalSource = process) {
+    const onSigint = () => {
+        signalSource.exitCode = 130;
+        controller.abort(new Error('Actions runner cancelled the job (SIGINT).'));
+    };
+    const onSigterm = () => {
+        signalSource.exitCode = 143;
+        controller.abort(new Error('Actions runner cancelled the job (SIGTERM).'));
+    };
+    signalSource.on('SIGINT', onSigint);
+    signalSource.on('SIGTERM', onSigterm);
+    return () => {
+        signalSource.removeListener('SIGINT', onSigint);
+        signalSource.removeListener('SIGTERM', onSigterm);
+    };
+}
+// ---------------------------------------------------------------------------
+// HMAC signing
+// ---------------------------------------------------------------------------
+/**
+ * Compute the HMAC-SHA256 signature for a raw payload body.
+ *
+ * Returns the signature as `sha256=<hex-digest>` — the same format used by
+ * GitHub's own webhook signatures, making receiver verification
+ * straightforward with any standard HMAC library.
+ *
+ * @param body    The raw UTF-8 JSON string that will be sent as the request body.
+ * @param secret  The shared secret. Must not be empty.
+ */
+function computeWebhookSignature(body, secret) {
+    const hmac = crypto.createHmac('sha256', secret);
+    hmac.update(body, 'utf8');
+    return `sha256=${hmac.digest('hex')}`;
+}
+/**
+ * Verify a webhook signature using a constant-time comparison.
+ *
+ * Receivers should pass the raw request body so verification covers the exact
+ * bytes that were signed rather than a re-serialised JSON representation.
+ */
+function verifyWebhookSignature(body, signature, secret) {
+    const expected = computeWebhookSignature(body, secret);
+    const received = Buffer.from(signature, 'utf8');
+    const expectedBytes = Buffer.from(expected, 'utf8');
+    return received.length === expectedBytes.length && crypto.timingSafeEqual(received, expectedBytes);
+}
+// ---------------------------------------------------------------------------
+// Secret rotation — dual-key accept window (Issue #795)
+// ---------------------------------------------------------------------------
+/** Header carrying the signature made with the *current* `webhook_secret`. */
+exports.WEBHOOK_SIGNATURE_HEADER = 'X-TrustBridge-Signature';
+/** Header carrying the signature made with `webhook_secret_previous` during a rotation. */
+exports.WEBHOOK_PREVIOUS_SIGNATURE_HEADER = 'X-TrustBridge-Signature-Previous';
+const SIGNATURE_FORMAT = /^sha256=[0-9a-f]{64}$/;
+/**
+ * Receiver-side verification across a rotation window (Issue #795).
+ *
+ * Accepts the request when any supplied signature header value
+ * (`X-TrustBridge-Signature`, `X-TrustBridge-Signature-Previous`) matches any
+ * of the receiver's accepted secrets. Order `secrets` newest first so
+ * `matchedKeyIndex` tells you which key matched. Empty secrets are ignored and
+ * every comparison is constant-time.
+ */
+function verifyWebhookSignatureWithRotation(body, signatures, secrets) {
+    const presented = signatures
+        .filter((s) => typeof s === 'string' && s.trim() !== '')
+        .map((s) => s.trim());
+    if (presented.length === 0)
+        return { valid: false, matchedKeyIndex: null, reason: 'NO_SIGNATURE' };
+    const wellFormed = presented.filter((s) => SIGNATURE_FORMAT.test(s));
+    if (wellFormed.length === 0)
+        return { valid: false, matchedKeyIndex: null, reason: 'MALFORMED_SIGNATURE' };
+    const accepted = secrets
+        .map((s, i) => ({ s, i }))
+        .filter((k) => typeof k.s === 'string' && k.s !== '');
+    if (accepted.length === 0)
+        return { valid: false, matchedKeyIndex: null, reason: 'NO_SECRETS' };
+    for (const { s, i } of accepted) {
+        for (const sig of wellFormed) {
+            if (verifyWebhookSignature(body, sig, s))
+                return { valid: true, matchedKeyIndex: i };
+        }
+    }
+    return { valid: false, matchedKeyIndex: null, reason: 'SIGNATURE_MISMATCH' };
+}
+/**
+ * Signature headers for a request body. Signs with `webhookSecret` and, during
+ * a rotation, also with `webhookSecretPrevious`. A previous secret equal to
+ * the current one is ignored. Returns `{}` when no current secret is set —
+ * the previous key never signs on its own.
+ */
+function buildWebhookSignatureHeaders(body, webhookSecret, webhookSecretPrevious) {
+    if (!webhookSecret)
+        return {};
+    const headers = {
+        [exports.WEBHOOK_SIGNATURE_HEADER]: computeWebhookSignature(body, webhookSecret),
+    };
+    if (webhookSecretPrevious && webhookSecretPrevious !== webhookSecret) {
+        headers[exports.WEBHOOK_PREVIOUS_SIGNATURE_HEADER] = computeWebhookSignature(body, webhookSecretPrevious);
+    }
+    return headers;
+}
+// ---------------------------------------------------------------------------
+// Payload builder
+// ---------------------------------------------------------------------------
+/**
+ * Upper bound on `assets` entries in one payload (Issue #676). Mirrors
+ * `maxItems` in `schemas/webhook-payload.schema.json`; larger `assets_json`
+ * lists are truncated so the body stays small.
+ */
+exports.WEBHOOK_MAX_ASSETS = 100;
+/**
+ * Current webhook payload schema version. Bumped only for breaking payload
+ * changes; see the versioning policy in docs/SCHEMA.md (Issue #784).
+ */
+exports.WEBHOOK_SCHEMA_VERSION = '1';
+/**
+ * Build a sanitised webhook payload from a `ValidationResult`.
+ *
+ * All sensitive values are redacted using the same policy as structured log
+ * output — the webhook receiver sees a first-4/last-4 masked address, never
+ * the full G-account or Soroban C-contract id (Issue #675). That covers
+ * `stellar_address`, every `assets[].asset_issuer`, and any address embedded
+ * in a check label.
+ *
+ * @param assets  Optional per-asset evaluations (Issue #676). When omitted or
+ *                empty the `assets` key is left out and the payload is
+ *                byte-for-byte the frozen v1 shape.
+ * @param snoozeExpired  Optional (Issue #799): pass `evaluateCombinedSnoozeState(...).snoozeExpired`
+ *                (or `enforceSnoozeWindow(...).state.snoozeExpired`) when the
+ *                caller has that context. Only ever adds `snooze_expired: true`
+ *                to the payload — a falsy value omits the key entirely, so
+ *                existing callers that never pass it are unaffected.
+ */
+function buildWebhookPayload(result, stellarAddress, repository, issueNumber, assets, snoozeExpired) {
+    const payload = {
+        schema_version: '1',
+        event: 'validation_complete',
+        timestamp: new Date().toISOString(),
+        repository,
+        issue_number: issueNumber,
+        stellar_address: (0, logger_1.redactStellarAddress)(stellarAddress),
+        result: {
+            valid: result.valid,
+            account_funded: result.accountFunded,
+            trustline_exists: result.trustlineExists,
+            xlm_balance: result.xlmBalance ?? '0',
+            checks: result.checks.map((c) => ({ label: (0, logger_1.redactString)(c.label), passed: c.passed })),
+        },
+    };
+    if (assets && assets.length > 0) {
+        payload.assets = assets.slice(0, exports.WEBHOOK_MAX_ASSETS).map((a) => {
+            const deprecated = (0, reasonCodes_1.deprecatedReasonCodesFor)(a.reasonCode);
+            return {
+                asset_code: a.assetCode,
+                asset_issuer: (0, logger_1.redactStellarAddress)(a.assetIssuer),
+                primary: a.primary,
+                trustline_exists: a.trustlineExists,
+                clawback_enabled: a.clawbackEnabled,
+                reason_code: a.reasonCode,
+                ...(deprecated.length > 0 ? { deprecated_reason_codes: deprecated } : {}),
+            };
+        });
+    }
+    if (snoozeExpired) {
+        payload.snooze_expired = true;
+    }
+    return payload;
+}
+// ---------------------------------------------------------------------------
+// Outbound body size cap (Issue #894)
+// ---------------------------------------------------------------------------
+/**
+ * Hard upper bound on the serialized outbound webhook body, in UTF-8 bytes.
+ *
+ * Receivers reject oversized bodies and, from the sender's point of view, fail
+ * **silently** — so a payout-readiness signal a Wave dashboard gates on is lost
+ * with no error. Truncating deterministically keeps every delivery parseable
+ * and marks the loss explicitly instead.
+ *
+ * Sized like `MAX_OUTPUT_VALUE_BYTES` in `src/outputs.ts`: below a 1 MiB
+ * ingress limit, leaving headroom for HTTP headers and receiver envelopes.
+ */
+exports.WEBHOOK_MAX_BODY_BYTES = 900_000;
+/**
+ * Payload fields whose trailing entries are dropped to fit
+ * {@link WEBHOOK_MAX_BODY_BYTES}, in drop order (Issue #894).
+ *
+ * `assets` (optional, additive) is trimmed first so the core `result` signal
+ * survives as long as possible; `result.checks` is trimmed only when dropping
+ * every asset is still not enough. Trimming is prefix-preserving and
+ * deterministic: earlier entries are always kept and later ones dropped, so two
+ * runs over the same input drop the same entries.
+ */
+exports.WEBHOOK_TRUNCATABLE_FIELDS = ['assets', 'result.checks'];
+/** Reason code: a truncated body was delivered (Issue #894). */
+exports.WEBHOOK_PAYLOAD_TRUNCATED = 'WEBHOOK_PAYLOAD_TRUNCATED';
+/** Reason code: the body could not be reduced below the cap and was not sent (Issue #894). */
+exports.WEBHOOK_SIZE_LIMIT_EXCEEDED = 'WEBHOOK_SIZE_LIMIT_EXCEEDED';
+/** All webhook size-cap reason codes (Issue #894). */
+exports.WEBHOOK_SIZE_REASON_CODES = reasonCodes_1.WEBHOOK_DELIVERY_REASON_CODES;
+/** UTF-8 byte length — `Buffer.byteLength`, never `.length` (wrong for multibyte text). */
+function webhookByteLength(value) {
+    return Buffer.byteLength(value, 'utf8');
+}
+/**
+ * Enforce {@link WEBHOOK_MAX_BODY_BYTES} on a payload before it is serialized
+ * and sent (Issue #894).
+ *
+ * Deterministic: for a given payload the same entries are kept on every runner.
+ * Multibyte-safe: sizing uses the same UTF-8 byte accounting as
+ * `truncateJsonArray` in `src/outputs.ts`, and whole entries are dropped (never
+ * raw bytes), so a CJK label or emoji is never split mid-character.
+ *
+ * When the payload already fits, it is returned unchanged — the frozen v1 shape
+ * is byte-for-byte identical and no `truncated` marker is added.
+ *
+ * @param maxBytes Byte budget; defaults to {@link WEBHOOK_MAX_BODY_BYTES}.
+ */
+function enforceWebhookPayloadSize(payload, maxBytes = exports.WEBHOOK_MAX_BODY_BYTES) {
+    const serialize = (value) => JSON.stringify(value);
+    const originalBytes = webhookByteLength(serialize(payload));
+    if (originalBytes <= maxBytes) {
+        return {
+            payload,
+            fits: true,
+            truncated: false,
+            droppedFields: [],
+            originalBytes,
+            finalBytes: originalBytes,
+        };
+    }
+    const assets = payload.assets ?? [];
+    const checks = payload.result.checks;
+    // Candidates always carry the marker fields, so the marker's own bytes are
+    // included in every size measurement.
+    const build = (assetSubset, checkSubset, dropped) => {
+        const out = {
+            ...payload,
+            result: { ...payload.result, checks: checkSubset },
+            truncated: true,
+            dropped_fields: dropped,
+        };
+        if (assetSubset.length > 0)
+            out.assets = assetSubset;
+        else
+            delete out.assets;
+        return out;
+    };
+    const fitted = (candidate, dropped) => ({
+        payload: candidate,
+        fits: true,
+        truncated: true,
+        droppedFields: dropped,
+        originalBytes,
+        finalBytes: webhookByteLength(serialize(candidate)),
+    });
+    // Stage 1 — drop trailing `assets[]` entries (optional, additive), keep every check.
+    if (assets.length > 0) {
+        const stage1 = (0, outputs_1.truncateJsonArray)(assets, (subset) => serialize(build(subset, checks, ['assets'])), maxBytes);
+        if (webhookByteLength(stage1.json) <= maxBytes) {
+            return fitted(build(assets.slice(0, stage1.includedCount), checks, ['assets']), ['assets']);
+        }
+    }
+    // Stage 2 — drop every asset and as many trailing `result.checks[]` entries as needed.
+    // Reaching here means keeping all checks (even with zero assets) already
+    // overflowed, so any fitting candidate has at least one check dropped.
+    const baseDropped = assets.length > 0 ? ['assets'] : [];
+    const dropped = [...baseDropped, 'result.checks'];
+    const stage2 = (0, outputs_1.truncateJsonArray)(checks, (subset) => serialize(build([], subset, dropped)), maxBytes);
+    if (webhookByteLength(stage2.json) <= maxBytes) {
+        return fitted(build([], checks.slice(0, stage2.includedCount), dropped), dropped);
+    }
+    // Irreducible: even an empty `assets`/`result.checks` body exceeds the cap.
+    return {
+        payload,
+        fits: false,
+        truncated: true,
+        droppedFields: dropped,
+        originalBytes,
+        finalBytes: webhookByteLength(serialize(build([], [], dropped))),
+    };
+}
+// ---------------------------------------------------------------------------
+// Schema validation (Issue #471)
+// ---------------------------------------------------------------------------
+/** Mirrors `schemas/webhook-payload.schema.json`; kept in sync by webhook-contract tests. */
+exports.WEBHOOK_PAYLOAD_REQUIRED_FIELDS = [
+    'schema_version',
+    'event',
+    'timestamp',
+    'repository',
+    'issue_number',
+    'stellar_address',
+    'result',
+];
+exports.WEBHOOK_RESULT_REQUIRED_FIELDS = [
+    'valid',
+    'account_funded',
+    'trustline_exists',
+    'xlm_balance',
+    'checks',
+];
+exports.WEBHOOK_CHECK_REQUIRED_FIELDS = ['label', 'passed'];
+/** Optional additive top-level fields (Issues #676, #799, #894). */
+exports.WEBHOOK_PAYLOAD_OPTIONAL_FIELDS = ['assets', 'snooze_expired', 'truncated', 'dropped_fields'];
+exports.WEBHOOK_ASSET_REQUIRED_FIELDS = [
+    'asset_code',
+    'asset_issuer',
+    'primary',
+    'trustline_exists',
+    'clawback_enabled',
+    'reason_code',
+];
+exports.WEBHOOK_ASSET_OPTIONAL_FIELDS = ['deprecated_reason_codes'];
+exports.WEBHOOK_ASSET_REASON_CODES = reasonCodes_1.ASSET_REASON_CODES;
+exports.WEBHOOK_REPOSITORY_PATTERN = '^[^/]+/[^/]+$';
+exports.WEBHOOK_STELLAR_ADDRESS_PATTERN = '^[GC][A-Z2-7]{3}\\.{3}[A-Z2-7]{4}$';
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+function checkObjectKeys(obj, required, at, errors, optional = []) {
+    for (const field of required) {
+        if (!(field in obj))
+            errors.push(`${at}: missing required property "${field}"`);
+    }
+    for (const key of Object.keys(obj)) {
+        if (!required.includes(key) && !optional.includes(key))
+            errors.push(`${at}: unexpected property "${key}"`);
+    }
+}
+function isPlainObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+/**
+ * Validate an outbound webhook payload against
+ * `schemas/webhook-payload.schema.json`.
+ *
+ * @returns A list of violations; empty when the payload is conformant.
+ */
+function validateWebhookPayload(payload) {
+    const errors = [];
+    if (!isPlainObject(payload))
+        return ['payload: must be an object'];
+    checkObjectKeys(payload, exports.WEBHOOK_PAYLOAD_REQUIRED_FIELDS, 'payload', errors, exports.WEBHOOK_PAYLOAD_OPTIONAL_FIELDS);
+    if (payload.schema_version !== exports.WEBHOOK_SCHEMA_VERSION) {
+        errors.push(`schema_version: must be "${exports.WEBHOOK_SCHEMA_VERSION}"`);
+    }
+    if (payload.event !== 'validation_complete')
+        errors.push('event: must be "validation_complete"');
+    if (typeof payload.timestamp !== 'string' || !ISO_DATE_TIME.test(payload.timestamp) || isNaN(Date.parse(payload.timestamp))) {
+        errors.push('timestamp: must be an ISO-8601 date-time string');
+    }
+    if (typeof payload.repository !== 'string' || !new RegExp(exports.WEBHOOK_REPOSITORY_PATTERN).test(payload.repository)) {
+        errors.push('repository: must be in "owner/repo" format');
+    }
+    const issue = payload.issue_number;
+    if (issue !== null && (typeof issue !== 'number' || !Number.isInteger(issue) || issue < 1)) {
+        errors.push('issue_number: must be an integer >= 1 or null');
+    }
+    if (typeof payload.stellar_address !== 'string' || !new RegExp(exports.WEBHOOK_STELLAR_ADDRESS_PATTERN).test(payload.stellar_address)) {
+        errors.push('stellar_address: must be a redacted address (first-4...last-4)');
+    }
+    if ('assets' in payload)
+        validateAssetEntries(payload.assets, errors);
+    if ('snooze_expired' in payload && payload.snooze_expired !== true) {
+        errors.push('snooze_expired: must be true when present');
+    }
+    if ('truncated' in payload && typeof payload.truncated !== 'boolean') {
+        errors.push('truncated: must be a boolean');
+    }
+    if ('dropped_fields' in payload)
+        validateDroppedFields(payload.dropped_fields, errors);
+    const result = payload.result;
+    if (!isPlainObject(result)) {
+        if ('result' in payload)
+            errors.push('result: must be an object');
+        return errors;
+    }
+    checkObjectKeys(result, exports.WEBHOOK_RESULT_REQUIRED_FIELDS, 'result', errors);
+    for (const field of ['valid', 'account_funded', 'trustline_exists']) {
+        if (field in result && typeof result[field] !== 'boolean')
+            errors.push(`result.${field}: must be a boolean`);
+    }
+    if ('xlm_balance' in result && typeof result.xlm_balance !== 'string') {
+        errors.push('result.xlm_balance: must be a string');
+    }
+    if ('checks' in result) {
+        if (!Array.isArray(result.checks)) {
+            errors.push('result.checks: must be an array');
+        }
+        else {
+            result.checks.forEach((check, i) => {
+                const at = `result.checks[${i}]`;
+                if (!isPlainObject(check)) {
+                    errors.push(`${at}: must be an object`);
+                    return;
+                }
+                checkObjectKeys(check, exports.WEBHOOK_CHECK_REQUIRED_FIELDS, at, errors);
+                if ('label' in check && typeof check.label !== 'string')
+                    errors.push(`${at}.label: must be a string`);
+                if ('passed' in check && typeof check.passed !== 'boolean')
+                    errors.push(`${at}.passed: must be a boolean`);
+            });
+        }
+    }
+    return errors;
+}
+/**
+ * Validate the `dropped_fields` marker (Issue #894). Every entry must name a
+ * known truncatable field so receivers can switch on a stable, closed set.
+ */
+function validateDroppedFields(dropped, errors) {
+    if (!Array.isArray(dropped) || dropped.some((field) => typeof field !== 'string')) {
+        errors.push('dropped_fields: must be an array of strings');
+        return;
+    }
+    const known = exports.WEBHOOK_TRUNCATABLE_FIELDS;
+    dropped.forEach((field, i) => {
+        if (!known.includes(field)) {
+            errors.push(`dropped_fields[${i}]: must be one of ${known.join(', ')}`);
+        }
+    });
+}
+function validateAssetEntries(assets, errors) {
+    if (!Array.isArray(assets)) {
+        errors.push('assets: must be an array');
+        return;
+    }
+    if (assets.length > exports.WEBHOOK_MAX_ASSETS)
+        errors.push(`assets: must contain at most ${exports.WEBHOOK_MAX_ASSETS} items`);
+    const addressPattern = new RegExp(exports.WEBHOOK_STELLAR_ADDRESS_PATTERN);
+    assets.forEach((asset, i) => {
+        const at = `assets[${i}]`;
+        if (!isPlainObject(asset)) {
+            errors.push(`${at}: must be an object`);
+            return;
+        }
+        checkObjectKeys(asset, exports.WEBHOOK_ASSET_REQUIRED_FIELDS, at, errors, exports.WEBHOOK_ASSET_OPTIONAL_FIELDS);
+        if ('deprecated_reason_codes' in asset &&
+            !(Array.isArray(asset.deprecated_reason_codes) &&
+                asset.deprecated_reason_codes.length > 0 &&
+                asset.deprecated_reason_codes.every((c) => typeof c === 'string' && /^[A-Z][A-Z0-9_]*$/.test(c)))) {
+            errors.push(`${at}.deprecated_reason_codes: must be a non-empty array of codes`);
+        }
+        if ('asset_code' in asset && typeof asset.asset_code !== 'string')
+            errors.push(`${at}.asset_code: must be a string`);
+        if ('asset_issuer' in asset && (typeof asset.asset_issuer !== 'string' || !addressPattern.test(asset.asset_issuer))) {
+            errors.push(`${at}.asset_issuer: must be a redacted address (first-4...last-4)`);
+        }
+        for (const field of ['primary', 'trustline_exists', 'clawback_enabled']) {
+            if (field in asset && typeof asset[field] !== 'boolean')
+                errors.push(`${at}.${field}: must be a boolean`);
+        }
+        if ('reason_code' in asset && !exports.WEBHOOK_ASSET_REASON_CODES.includes(asset.reason_code)) {
+            errors.push(`${at}.reason_code: must be one of ${exports.WEBHOOK_ASSET_REASON_CODES.join(', ')}`);
+        }
+    });
+}
+// ---------------------------------------------------------------------------
+// Consumer-side tolerant reader (Issue #917)
+// ---------------------------------------------------------------------------
+/**
+ * Every `schema_version` this release can read. A receiver routes on this
+ * list: additive fields never change it, a breaking change adds a new
+ * version (see docs/SCHEMA.md#webhook-payload-versioning-policy-issue-917).
+ */
+exports.WEBHOOK_SUPPORTED_SCHEMA_VERSIONS = Object.freeze([exports.WEBHOOK_SCHEMA_VERSION]);
+/** Stable error codes returned by {@link readWebhookPayloadForConsumer}. */
+exports.WEBHOOK_CONSUMER_ERROR_CODES = [
+    'WEBHOOK_PAYLOAD_MALFORMED',
+    'WEBHOOK_PAYLOAD_TOO_LARGE',
+    'WEBHOOK_SCHEMA_VERSION_UNSUPPORTED',
+];
+/** Maximum number of ignored field paths listed individually. */
+exports.WEBHOOK_MAX_IGNORED_FIELDS_LISTED = 100;
+/** Errors the tolerant reader accepts because they describe additive values. */
+const TOLERATED_ERROR_PATTERNS = [
+    /^assets\[\d+\]\.reason_code: must be one of /,
+    /^dropped_fields\[\d+\]: must be one of /,
+];
+function pickKnown(obj, known, at, ignored) {
+    const out = {};
+    for (const [key, value] of Object.entries(obj)) {
+        if (known.includes(key))
+            out[key] = value;
+        else
+            ignored.push(`${at}.${key}`);
+    }
+    return out;
+}
+function shortValue(value) {
+    const text = typeof value === 'string' ? value : JSON.stringify(value) ?? String(value);
+    return text.length > 64 ? `${text.slice(0, 61)}...` : text;
+}
+/**
+ * Reference implementation of the receiver rules in docs/SCHEMA.md
+ * (Issue #917). Accepts a raw request body (string) or an already parsed
+ * object and applies the versioning policy the way a Wave subscriber
+ * should:
+ *
+ * 1. Bodies over {@link WEBHOOK_MAX_BODY_BYTES} → `WEBHOOK_PAYLOAD_TOO_LARGE`.
+ * 2. Unparsable JSON, a non-object, or a missing / non-string
+ *    `schema_version` → `WEBHOOK_PAYLOAD_MALFORMED`.
+ * 3. A `schema_version` not in {@link WEBHOOK_SUPPORTED_SCHEMA_VERSIONS} →
+ *    `WEBHOOK_SCHEMA_VERSION_UNSUPPORTED` (route or quarantine; never guess).
+ * 4. Unknown fields at any level are **ignored** (dropped from the returned
+ *    payload and listed in `ignoredFields`) — they are additive.
+ * 5. Unknown values in closed sets (an asset `reason_code`, a
+ *    `dropped_fields` entry) are kept and listed in `unknownReasonCodes`;
+ *    they never fail the read.
+ * 6. Frozen v1 fields are still type-checked exactly like the producer-side
+ *    {@link validateWebhookPayload}; a violation → `WEBHOOK_PAYLOAD_MALFORMED`.
+ *
+ * Never throws.
+ */
+function readWebhookPayloadForConsumer(input) {
+    let raw = input;
+    if (typeof input === 'string') {
+        if (webhookByteLength(input) > exports.WEBHOOK_MAX_BODY_BYTES) {
+            return {
+                ok: false,
+                code: 'WEBHOOK_PAYLOAD_TOO_LARGE',
+                errors: [`body: exceeds ${exports.WEBHOOK_MAX_BODY_BYTES} bytes`],
+            };
+        }
+        try {
+            raw = JSON.parse(input);
+        }
+        catch {
+            return { ok: false, code: 'WEBHOOK_PAYLOAD_MALFORMED', errors: ['body: not valid JSON'] };
+        }
+    }
+    if (!isPlainObject(raw)) {
+        return { ok: false, code: 'WEBHOOK_PAYLOAD_MALFORMED', errors: ['payload: must be an object'] };
+    }
+    if (typeof raw.schema_version !== 'string') {
+        return {
+            ok: false,
+            code: 'WEBHOOK_PAYLOAD_MALFORMED',
+            errors: ['schema_version: missing or not a string'],
+        };
+    }
+    if (!exports.WEBHOOK_SUPPORTED_SCHEMA_VERSIONS.includes(raw.schema_version)) {
+        return {
+            ok: false,
+            code: 'WEBHOOK_SCHEMA_VERSION_UNSUPPORTED',
+            errors: [
+                `schema_version: "${shortValue(raw.schema_version)}" is not supported (supported: ${exports.WEBHOOK_SUPPORTED_SCHEMA_VERSIONS.join(', ')})`,
+            ],
+        };
+    }
+    const ignored = [];
+    const unknownCodes = new Set();
+    const top = pickKnown(raw, [...exports.WEBHOOK_PAYLOAD_REQUIRED_FIELDS, ...exports.WEBHOOK_PAYLOAD_OPTIONAL_FIELDS], 'payload', ignored);
+    if (isPlainObject(top.result)) {
+        const result = pickKnown(top.result, exports.WEBHOOK_RESULT_REQUIRED_FIELDS, 'result', ignored);
+        if (Array.isArray(result.checks)) {
+            result.checks = result.checks.map((check, i) => isPlainObject(check) ? pickKnown(check, exports.WEBHOOK_CHECK_REQUIRED_FIELDS, `result.checks[${i}]`, ignored) : check);
+        }
+        top.result = result;
+    }
+    if (Array.isArray(top.assets)) {
+        top.assets = top.assets.map((asset, i) => {
+            if (!isPlainObject(asset))
+                return asset;
+            const known = pickKnown(asset, exports.WEBHOOK_ASSET_REQUIRED_FIELDS, `assets[${i}]`, ignored);
+            if (typeof known.reason_code === 'string' &&
+                !exports.WEBHOOK_ASSET_REASON_CODES.includes(known.reason_code)) {
+                unknownCodes.add(shortValue(known.reason_code));
+            }
+            return known;
+        });
+    }
+    if (Array.isArray(top.dropped_fields)) {
+        for (const field of top.dropped_fields) {
+            if (typeof field === 'string' && !exports.WEBHOOK_TRUNCATABLE_FIELDS.includes(field)) {
+                unknownCodes.add(shortValue(field));
+            }
+        }
+    }
+    const errors = validateWebhookPayload(top).filter((error) => !TOLERATED_ERROR_PATTERNS.some((pattern) => pattern.test(error)));
+    if (errors.length > 0) {
+        return { ok: false, code: 'WEBHOOK_PAYLOAD_MALFORMED', errors };
+    }
+    const ignoredFields = ignored.length > exports.WEBHOOK_MAX_IGNORED_FIELDS_LISTED
+        ? [
+            ...ignored.slice(0, exports.WEBHOOK_MAX_IGNORED_FIELDS_LISTED),
+            `...and ${ignored.length - exports.WEBHOOK_MAX_IGNORED_FIELDS_LISTED} more`,
+        ]
+        : ignored;
+    return {
+        ok: true,
+        payload: top,
+        ignoredFields,
+        unknownReasonCodes: [...unknownCodes],
+    };
+}
+// ---------------------------------------------------------------------------
+// Delivery
+// ---------------------------------------------------------------------------
+/**
+ * Deliver a signed webhook notification to the configured endpoint.
+ *
+ * - Validates the payload against `schemas/webhook-payload.schema.json` and
+ *   refuses to send (fail closed) when it does not conform.
+ * - Signs the JSON payload with HMAC-SHA256 when a secret is provided.
+ * - In OIDC mode, refuses to send (fail closed) when no bearer token is
+ *   available — never falls back to HMAC or an unsigned request (Issue #674).
+ * - Respects `timeoutMs` via `AbortController`.
+ * - **Never throws** — all errors are swallowed and returned in the result
+ *   object so the caller's comment-posting path is not affected.
+ *
+ * @internal Exported for unit testing; callers should prefer
+ *           `sendWebhookNotification`.
+ */
+async function deliverWebhook(payload, config, fetchFn = (0, proxy_1.resolveOutboundFetch)()) {
+    const timeoutMs = config.timeoutMs ?? 5_000;
+    // Fail closed: never send a body that breaks the published receiver contract.
+    const violations = validateWebhookPayload(payload);
+    if (violations.length > 0) {
+        return {
+            sent: false,
+            error: `payload failed webhook-payload.schema.json validation: ${violations.join('; ')}`,
+        };
+    }
+    // Fail closed (Issue #674): an OIDC-mode receiver trusts the bearer token,
+    // so an unauthenticated (or HMAC-only) request must never be sent.
+    if (config.authMode === 'oidc' && !config.oidcToken) {
+        return {
+            sent: false,
+            error: 'webhook_auth_mode is "oidc" but no OIDC token is available; refusing to send an unauthenticated webhook',
+        };
+    }
+    // Hard body-size cap (Issue #894): truncate deterministically before
+    // serialising so an oversized body is never sent and silently dropped.
+    const guard = enforceWebhookPayloadSize(payload);
+    if (!guard.fits) {
+        return {
+            sent: false,
+            reason: exports.WEBHOOK_SIZE_LIMIT_EXCEEDED,
+            error: `payload exceeds the ${exports.WEBHOOK_MAX_BODY_BYTES}-byte webhook body cap (${guard.originalBytes} bytes) and cannot be reduced below it without dropping required fields; refusing to send (${exports.WEBHOOK_SIZE_LIMIT_EXCEEDED})`,
+        };
+    }
+    const outgoing = guard.payload;
+    let body;
+    try {
+        body = JSON.stringify(outgoing);
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { sent: false, error: `payload serialisation failed: ${msg}` };
+    }
+    const headers = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'trustbridge-action/1',
+        // Schema version header allows receivers to route/validate without parsing the body first.
+        // Updated whenever schema_version in the payload changes (Issue #296).
+        'X-TrustBridge-Schema-Version': outgoing.schema_version,
+    };
+    if (config.oidcToken) {
+        headers['Authorization'] = `Bearer ${config.oidcToken}`;
+    }
+    else {
+        Object.assign(headers, buildWebhookSignatureHeaders(body, config.webhookSecret, config.webhookSecretPrevious));
+    }
+    const controller = new AbortController();
+    const abortFromParent = () => controller.abort(config.signal?.reason);
+    if (config.signal?.aborted) {
+        abortFromParent();
+    }
+    else {
+        config.signal?.addEventListener('abort', abortFromParent, { once: true });
+    }
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetchFn(config.webhookUrl, {
+            method: 'POST',
+            headers,
+            body,
+            signal: controller.signal,
+        });
+        return guard.truncated
+            ? { sent: true, statusCode: response.status, reason: exports.WEBHOOK_PAYLOAD_TRUNCATED }
+            : { sent: true, statusCode: response.status };
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { sent: false, error: msg };
+    }
+    finally {
+        clearTimeout(timer);
+        config.signal?.removeEventListener('abort', abortFromParent);
+    }
+}
+/**
+ * Build a redacted, actionable message for an OIDC mint failure (Issue #674).
+ * The raw provider message is passed through `redactString` so no JWT or
+ * request token can leak into the runner log.
+ */
+function describeOidcMintFailure(audience, error) {
+    const raw = error instanceof Error ? error.message : String(error ?? '');
+    const detail = (0, logger_1.redactString)(raw) || 'empty token returned';
+    // @actions/core throws this when the job lacks `id-token: write` — which is
+    // always the case for `pull_request` runs triggered from forks.
+    const missingPermission = /ACTIONS_ID_TOKEN_REQUEST_(URL|TOKEN)/.test(raw);
+    const hint = missingPermission
+        ? "The job has no 'permissions: id-token: write' (fork pull_request runs never receive an ID token). Grant the permission, or use webhook_auth_mode: hmac for fork-triggered runs."
+        : "The GitHub OIDC provider returned an error. Ensure the workflow has 'permissions: id-token: write' and retry.";
+    return `[TrustBridge] OIDC token minting failed for audience "${audience}": ${detail}. ${hint} Webhook not sent (webhook_auth_mode is "oidc"; no HMAC or unsigned fallback).`;
+}
+/**
+ * High-level entry point called after validation completes. Builds the
+ * payload, delivers the webhook, and logs the outcome.
+ *
+ * Delivery/network failures are non-fatal and only logged as warnings. The
+ * one exception is OIDC mode (Issue #674): if the ID token cannot be minted
+ * the step is failed via `core.setFailed` and nothing is sent.
+ *
+ * @param result        The completed `ValidationResult`.
+ * @param stellarAddress  Raw (unredacted) Stellar address — redaction happens
+ *                      inside this function before it leaves the process.
+ * @param config        Resolved webhook configuration.
+ * @param repository    `owner/repo` string from the GitHub context.
+ * @param issueNumber   Current issue number, or `null` when not in an issue context.
+ * @param assets        Optional per-asset evaluations for the `assets` section (Issue #676).
+ * @param snoozeExpired Optional (Issue #799): forwarded verbatim to {@link buildWebhookPayload}.
+ */
+async function sendWebhookNotification(result, stellarAddress, config, repository, issueNumber, assets, snoozeExpired) {
+    // No URL → never mint an OIDC token or build a payload.
+    if (!config.webhookUrl)
+        return;
+    return (0, tracing_1.traceWebhookDeliver)(config.webhookUrl, config.authMode || 'hmac', async () => {
+        // Redact the URL for log output so any embedded credentials are masked.
+        const safeUrl = (0, logger_1.redactHorizonUrl)(config.webhookUrl);
+        const effectiveConfig = { ...config };
+        if (config.authMode === 'oidc' && !config.oidcToken) {
+            const audience = config.oidcAudience || 'trustbridge-dashboard';
+            let mintError;
+            try {
+                const token = await core.getIDToken(audience);
+                if (token) {
+                    core.setSecret(token);
+                    effectiveConfig.oidcToken = token;
+                }
+            }
+            catch (oidcError) {
+                mintError = oidcError;
+            }
+            if (!effectiveConfig.oidcToken) {
+                core.setFailed(describeOidcMintFailure(audience, mintError));
+                return;
+            }
+        }
+        const payload = buildWebhookPayload(result, stellarAddress, repository, issueNumber, assets, snoozeExpired);
+        // Debug-only payload dump; the logger redacts any G/C-address it contains.
+        logger_1.logger.debug(`Webhook payload: ${JSON.stringify(payload)}`, { component: 'webhook' });
+        const delivery = await deliverWebhook(payload, effectiveConfig);
+        if (delivery.sent) {
+            const truncated = delivery.reason === exports.WEBHOOK_PAYLOAD_TRUNCATED;
+            core.info(`[TrustBridge] Webhook delivered to ${safeUrl} (${config.authMode === 'oidc' ? 'OIDC' : 'HMAC'}) — HTTP ${delivery.statusCode ?? 'unknown'}${truncated ? ` (${exports.WEBHOOK_PAYLOAD_TRUNCATED}: body trimmed to the ${exports.WEBHOOK_MAX_BODY_BYTES}-byte cap)` : ''}.`);
+        }
+        else {
+            core.warning(`[TrustBridge] Webhook delivery to ${safeUrl} failed (non-fatal): ${(0, logger_1.redactString)(delivery.error ?? 'unknown error')}. Comment posting continues.`);
+        }
+    });
+}
+
+
+/***/ }),
+
 /***/ 42078:
 /***/ ((module) => {
 
@@ -78590,7 +82460,7 @@ module.exports = require("diagnostics_channel");
 
 /***/ }),
 
-/***/ 49869:
+/***/ 72250:
 /***/ ((module) => {
 
 "use strict";
@@ -128511,7 +132381,7 @@ async function computeSha256Hash(content, encoding) {
 
 /***/ }),
 
-/***/ 72250:
+/***/ 49869:
 /***/ ((module, __unused_webpack_exports, __nccwpck_require__) => {
 
 var __defProp = Object.defineProperty;
@@ -128580,7 +132450,7 @@ __export(typeGuards_exports, {
   isWebReadableStream: () => import_typeGuards.isWebReadableStream
 });
 module.exports = __toCommonJS(typeGuards_exports);
-var import_typeGuards = __nccwpck_require__(72250);
+var import_typeGuards = __nccwpck_require__(49869);
 function isBinaryBody(body) {
   return body !== void 0 && (body instanceof Uint8Array || isReadableStream(body) || typeof body === "function" || body instanceof Blob);
 }

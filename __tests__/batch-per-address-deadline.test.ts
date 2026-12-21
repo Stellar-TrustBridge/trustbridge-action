@@ -144,4 +144,46 @@ describe('runWithAddressDeadline', () => {
     });
     expect(task).not.toHaveBeenCalled();
   });
+
+  it('returns timed-out when the deadline elapses before the task settles', async () => {
+    const task = jest.fn(
+      () =>
+        new Promise<string>(() => {
+          /* never settles */
+        }),
+    );
+    const run = runWithAddressDeadline(task, 250);
+    await jest.advanceTimersByTimeAsync(250);
+    await expect(run).resolves.toEqual({ status: 'timed-out' });
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns cancelled when the parent signal aborts while the task is in flight', async () => {
+    const controller = new AbortController();
+    const task = jest.fn(
+      () =>
+        new Promise<string>(() => {
+          /* never settles */
+        }),
+    );
+    const run = runWithAddressDeadline(task, 5000, controller.signal);
+    controller.abort();
+    await expect(run).resolves.toEqual({ status: 'cancelled' });
+  });
+
+  it('returns timed-out when the task rejects with an AbortError after the deadline fires', async () => {
+    const task = jest.fn(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          setTimeout(() => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          }, 100);
+        }),
+    );
+    const run = runWithAddressDeadline(task, 50);
+    await jest.advanceTimersByTimeAsync(50);
+    await expect(run).resolves.toEqual({ status: 'timed-out' });
+  });
 });

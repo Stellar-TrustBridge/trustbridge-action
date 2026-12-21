@@ -192,3 +192,49 @@ npx jest __tests__/typescript-snippets-mocked-horizon.test.ts
 ### License report
 
 If you change `package-lock.json`, run `npm run license:report` and commit the updated `docs/LICENSE_REPORT.md` — CI runs `npm run license:report:check` and fails on drift (Issue #791).
+
+# Contributing
+
+## Local mutation testing
+
+Stryker is configured by default to mutate `src/validation.ts`. To run mutation testing locally against `src/checks.ts` or `src/inputs.ts` without changing the default config, use the `STRYKER_MUTATE` override:
+
+```bash
+STRYKER_MUTATE=src/checks.ts npx stryker run
+STRYKER_MUTATE=src/inputs.ts npx stryker run
+```
+
+Or run the npm scripts:
+
+```bash
+npm run mutate:checks
+npm run mutate:inputs
+```
+
+Sample output:
+
+```text
+All files | 100.00 | 100.00 | 100.00 | 100.00 |
+```
+
+Mutation testing is local-only; do not add or modify CI workflows for it.
+
+### Network guard
+
+Tests run with a Jest network guard (Issue #1165) that fails any test making a
+real network or DNS call (`fetch`, `http(s).request`, `dns.lookup`). This keeps
+the suite fast, deterministic, and prevents leaking data from contributor
+machines.
+
+- Mock the dependency (e.g. inject a `dnsLookup` or stub `fetch`) in your test.
+- If a test genuinely needs a local server, opt in explicitly inside the test:
+
+  ```ts
+  import { allowRealNetwork } from './setup/network-guard';
+
+  allowRealNetwork('needs a local HTTP server on 127.0.0.1');
+  ```
+
+  The opt-in is scoped to the current test and reset automatically after each
+  test. Setting `ALLOW_REAL_NETWORK=1` disables the guard for a whole run (use
+  sparingly, e.g. for local debugging).

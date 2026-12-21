@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import * as ts from 'typescript';
 
 /**
  * Schema parity test (Issue #769).
@@ -178,5 +179,184 @@ describe('inputs.ts / action.yml schema parity', () => {
     ].join('\n');
 
     expect(parseInputsTsKeys(source)).toEqual(['alpha', 'beta']);
+  });
+});
+
+/**
+ * Inputs declared in action.yml that the run path does not consume. They have
+ * NO effect today. Remove an entry when the input is wired (Issue #1091).
+ */
+const RESERVED_INPUTS: string[] = [
+  'min_trustline_limit',
+  'min_asset_balance',
+  'assignee_address_map',
+  'preflight_only',
+  'use_actions_cache_backend',
+  'github_app_token',
+  'summary_emoji_free',
+  'webhook_url',
+  'webhook_secret',
+  'webhook_secret_previous',
+  'webhook_timeout_ms',
+  'webhook_auth_mode',
+  'webhook_oidc_audience',
+  'preset',
+  'fixture_mode',
+  'fixture_path',
+  'dashboard_webhook_url',
+  'onboarding_checklist',
+  'check_ledger_freshness',
+  'max_ledger_lag_seconds',
+  'ledger_freshness_fail_on_stale',
+  'network_passphrase',
+  'write_validation_json',
+  'validation_json_path',
+  'trustbridge_plugins_path',
+  'use_plugin_runner',
+  'claimable_balance_policy',
+  'sep0010_challenge_xdr',
+  'unauthorized_trustline_policy',
+  'clawback_strict_mode',
+  'skip_for_maintainers',
+  'maintainers_allowlist',
+  'horizon_pin_fingerprint',
+  'federation_resolution_enabled',
+  'horizon_url_allowlist',
+  'dashboard_roster_url',
+  'dashboard_roster_secret',
+  'dashboard_roster_timeout_ms',
+  'dashboard_roster_allow_http',
+  'soroban_full_roster',
+  'soroban_roster_page_limit',
+  'custom_comment_template_path',
+  'codeowners_path',
+  'github_username',
+  'previous_validation_path',
+  'privacy_mode',
+  'soroban_rpc_url',
+  'contract_id',
+];
+
+/**
+ * Return the inputs that `source` reads via `getInput` and passes to a consumer.
+ *
+ * A read bound to a variable counts only if that variable is referenced again
+ * outside log calls. Local helpers that forward a parameter to `getInput`
+ * (e.g. `resolveLinkOverride`) count as reads of the literal passed to them.
+ */
+export function findConsumedInputs(source: string): Set<string> {
+  const sf = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true);
+  const nodes: ts.Node[] = [];
+  const collect = (node: ts.Node): void => {
+    nodes.push(node);
+    ts.forEachChild(node, collect);
+  };
+  collect(sf);
+
+  const calls = nodes.filter(ts.isCallExpression);
+  const calleeName = (call: ts.CallExpression): string =>
+    ts.isPropertyAccessExpression(call.expression) ? call.expression.name.text : call.expression.getText(sf);
+  const readers = new Set(['getInput', 'getBooleanInput', 'getMultilineInput']);
+
+  for (const call of calls) {
+    const arg = call.arguments[0];
+    if (!readers.has(calleeName(call)) || !arg || !ts.isIdentifier(arg)) continue;
+    for (let n: ts.Node = call; n; n = n.parent) {
+      if (ts.isFunctionLike(n) && n.parameters[0]?.name.getText(sf) === arg.text) {
+        if (n.name) readers.add(n.name.getText(sf));
+        else if (ts.isVariableDeclaration(n.parent)) readers.add(n.parent.name.getText(sf));
+        break;
+      }
+    }
+  }
+
+  const isLogOnly = (node: ts.Node): boolean => {
+    for (let n = node.parent; n; n = n.parent) {
+      if (
+        ts.isCallExpression(n) &&
+        /^(logger\.\w+|core\.(debug|info)|emitInputsLogRecord)$/.test(n.expression.getText(sf))
+      ) {
+        return true;
+      }
+      if (ts.isStatement(n)) return false;
+    }
+    return false;
+  };
+  const isUsed = (decl: ts.VariableDeclaration): boolean => {
+    const names = new Set(
+      ts.isIdentifier(decl.name)
+        ? [decl.name.text]
+        : decl.name.elements.filter(ts.isBindingElement).map((e) => e.name.getText(sf)),
+    );
+    return nodes.some(
+      (n) =>
+        ts.isIdentifier(n) &&
+        names.has(n.text) &&
+        (n.pos < decl.pos || n.end > decl.end) &&
+        !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) &&
+        !(ts.isPropertyAssignment(n.parent) && n.parent.name === n) &&
+        !isLogOnly(n),
+    );
+  };
+
+  const consumed = new Set<string>();
+  for (const call of calls) {
+    const arg = call.arguments[0];
+    if (!readers.has(calleeName(call)) || !arg || !ts.isStringLiteralLike(arg)) continue;
+    let owner: ts.Node = call;
+    while (!ts.isVariableDeclaration(owner) && !ts.isStatement(owner)) owner = owner.parent;
+    if (ts.isVariableDeclaration(owner) ? isUsed(owner) : !ts.isExpressionStatement(call.parent) && !isLogOnly(call)) {
+      consumed.add(arg.text);
+    }
+  }
+  return consumed;
+}
+
+function assertInputsConsumed(declared: string[], source: string, reserved: string[]): void {
+  const consumed = findConsumedInputs(source);
+  const unused = declared.filter((name) => !consumed.has(name) && !reserved.includes(name));
+  const stale = reserved.filter((name) => consumed.has(name) || !declared.includes(name));
+  const problems: string[] = [];
+  if (unused.length > 0) problems.push(`Declared in action.yml but never consumed: ${unused.join(', ')}`);
+  if (stale.length > 0) problems.push(`Stale RESERVED_INPUTS entries: ${stale.join(', ')}`);
+  if (problems.length > 0) throw new Error(problems.join('\n'));
+}
+
+describe('action.yml input usage (Issue #1091)', () => {
+  it('every input reaches a consumer or is explicitly reserved', () => {
+    const declared = parseActionYmlInputs(fs.readFileSync(actionYmlPath, 'utf8'));
+    const source = fs.readFileSync(path.join(repoRoot, 'src', 'index.ts'), 'utf8');
+    expect(() => assertInputsConsumed(declared, source, RESERVED_INPUTS)).not.toThrow();
+  });
+
+  it('follows variables, inline reads and forwarding helpers', () => {
+    const source = `
+      const a = core.getInput('alpha'); use(a);
+      use(core.getInput('beta'));
+      const read = (name: string) => core.getInput(name);
+      const g = read('gamma'); use({ g });`;
+    expect([...findConsumedInputs(source)].sort()).toEqual(['alpha', 'beta', 'gamma']);
+  });
+
+  it('fails when an input is never read', () => {
+    expect(() => assertInputsConsumed(['ghost'], '', [])).toThrow(/never consumed: ghost/);
+  });
+
+  it('fails when an input is read but unused or only logged', () => {
+    const source = `
+      const a = core.getInput('alpha');
+      const b = core.getInput('beta'); logger.debug('x', { b });`;
+    expect(() => assertInputsConsumed(['alpha', 'beta'], source, [])).toThrow(/never consumed: alpha, beta/);
+  });
+
+  it('fails when a reserved input has been wired or removed', () => {
+    const source = `use(core.getInput('alpha'));`;
+    expect(() => assertInputsConsumed(['alpha'], source, ['alpha', 'gone'])).toThrow(/Stale.*alpha, gone/);
+  });
+
+  it.each(['dashboard_webhook_url', 'use_plugin_runner'])('documents %s in README and USAGE (Issue #1092)', (name) => {
+    for (const file of ['README.md', 'docs/USAGE.md']) {
+      expect(fs.readFileSync(path.join(repoRoot, file), 'utf8')).toContain(`| \`${name}\` |`);
+    }
   });
 });

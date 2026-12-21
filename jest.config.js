@@ -7,6 +7,7 @@ module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/__tests__'],
   testMatch: ['**/*.test.ts'],
+  setupFilesAfterEnv: ['<rootDir>/__tests__/setup/network-guard.ts'],
   collectCoverageFrom: ['src/**/*.ts', '!src/**/*.d.ts'],
   coverageDirectory: 'coverage',
   coverageThreshold: {
@@ -27,6 +28,9 @@ module.exports = {
       functions: 75,
       lines: 70,
       statements: 70,
+    },
+    './src/sarifSchema.ts': {
+      branches: 80,
     },
   },
   clearMocks: true,

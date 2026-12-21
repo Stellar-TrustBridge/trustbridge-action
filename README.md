@@ -94,6 +94,8 @@ Collecting wallets via a GitHub Issue Form instead of a hardcoded address? See [
 | `debug_mode` | No | `false` | Enable extra action logs for troubleshooting |
 | `horizon_timeout_ms` | No | `15000` | Horizon request timeout in milliseconds |
 | `sticky_comment` | No | `true` | Update TrustBridge's previous issue comment instead of posting a new one each run |
+| `dashboard_webhook_url` | No | _(empty)_ | **Reserved — not wired.** HTTPS URL, alias for `webhook_url`. Setting it currently sends nothing. See [Reserved inputs](docs/USAGE.md#reserved-inputs). |
+| `use_plugin_runner` | No | `false` | **Reserved — not wired.** `true`/`false`; intended to select the plugin-based check pipeline. Currently has no effect. See [Reserved inputs](docs/USAGE.md#reserved-inputs). |
 | `onboarding_checklist` | No | `true` | Include an onboarding checklist (fund → trustline → verify balance) with live checkboxes in the issue comment |
 | `wait_until_funded` | No | `false` | Poll Horizon until the account is funded instead of failing on the first 404 |
 | `wait_until_funded_timeout_ms` | No | `120000` | Max time to poll for funding, in milliseconds (0-600000) |
@@ -103,7 +105,7 @@ Collecting wallets via a GitHub Issue Form instead of a hardcoded address? See [
 | `horizon_cache_ttl_ms` | No | `60000` | In-memory Horizon account cache TTL in milliseconds, used when `use_cache: true`. Cached results skip the network call entirely within the TTL window. Set to `0` to disable caching. Maximum 3,600,000 ms (1 hour). |
 | `use_cache` | No | `false` | Cache successful Horizon account responses in job memory to minimize redundant calls. Disabled by default; account-not-found (404) responses are never cached. |
 | `allow_cross_network_fallback` | No | `false` | Allow `horizon_url_fallback` / `rpc_fallback_url` to be used even when it resolves to a different Stellar network (public vs testnet) than `horizon_url`. Off by default so a misconfigured fallback can't silently return data for the wrong ledger. |
-| `horizon_pin_fingerprint` | No | _(empty)_ | Optional TLS certificate fingerprint (SHA-256, colon-separated hex) to pin the Horizon endpoint certificate. When set, TrustBridge performs a pre-flight TLS probe and fails with `TLS_ERROR` on mismatch. Empty (default) disables pinning. |
+| `horizon_pin_fingerprint` | No | _(empty)_ | Optional TLS certificate fingerprint (SHA-256, colon-separated hex) to pin the Horizon endpoint certificate. When set, every Horizon request (primary and fallback) must present this certificate or the run fails with `TLS_ERROR`. Empty (default) disables pinning. |
 | `log_inputs` | No | `false` | Emit a structured JSON log record of all resolved action inputs at run start. Stellar addresses and Horizon URLs are redacted (first-4…last-4) before the record is written to GitHub Actions log output. Useful for auditing which inputs were active during a run. |
 | `trustbridge_config_path` | No | `.trustbridge.yml` | Path (relative to repository root, or absolute) to a consumer `trustbridge.yml` config file that can supply defaults for `horizon_url`, `asset_code`, `asset_issuer`, `min_xlm_reserve`, and other inputs. Explicit action inputs always override file values. The file is validated for SSRF-safe URLs, injection-clean strings, and secret field redaction before any value is used. Leave empty to skip the file entirely. |
 | `network_passphrase` | No | `Public Global Stellar Network ; September 2015` | The expected Stellar network passphrase. Used to verify that the configured Horizon URL matches the intended network identity, ensuring that misconfigured combinations (like using the Public USDC issuer on the Testnet) fail fast. |
@@ -710,17 +712,12 @@ npm run build          # compile TypeScript → dist/
 
 | Version | Status | Notes |
 |---------|--------|-------|
-| **Node 20 LTS** | ✅ Tested & supported | Matches `runs.using: node20` in `action.yml` |
-| **Node 22 LTS** | ✅ Tested & supported | Verified in CI matrix; compatible with all production code paths |
+| **Node 24 LTS** | ✅ Tested & supported | Matches `runs.using: node24` in `action.yml` and `engines` in `package.json` |
+| Node 22 and older | ❌ Not supported | Node 20 is end-of-life; CI no longer runs on these versions |
 
-CI runs `build-and-test` in parallel on both versions (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
-
-> **Why does `action.yml` still say `runs.using: node20`?**
-> GitHub Actions only accepts `node20` (and `node16`) as stable runtime labels
-> today — `node22` is not yet a supported value. When GitHub ships an official
-> `node22` label, TrustBridge will bump `runs.using` in a dedicated release.
-> Until then, the action runs under the Node 20 binary supplied by GitHub-hosted
-> runners, which is well within the supported range of every dependency used.
+Consumers do not install Node themselves: the runner supplies it. Self-hosted
+runners must be **v2.327.1 or later** to run `node24` actions; GitHub-hosted
+runners already are.
 
 ### Comment Golden Snapshots & Coverage Gates
 
@@ -801,3 +798,27 @@ Built for the Stellar open-source ecosystem. Horizon data provided by the [Stell
 
 <!-- handsoff-issue-770 -->
 - #770: Harden validation.ts for empty stellar_addresses JSON and oversized maps
+
+<!-- handsoff-issue-1133 -->
+- #1133: Declare the sep0007_* and sep0010_* inputs in action.yml
+
+<!-- handsoff-issue-1142 -->
+- #1142: Raise branch coverage of logger.ts from 77.72% to at least 85%
+
+<!-- handsoff-issue-1157 -->
+- #1157: Raise branch coverage of webhook.ts from 87.69% to at least 85%
+
+<!-- handsoff-issue-1099 -->
+- #1099: Add tests for getSorobanContractFixture and fetchSorobanNetworkPassphrase
+
+<!-- handsoff-issue-1100 -->
+- #1100: Add tests for buildSnoozeSuppressionLogContext
+
+<!-- handsoff-issue-1164 -->
+- #1164: Add a dedicated test file for reasonCodes.ts helpers
+
+<!-- handsoff-issue-1139 -->
+- #1139: Raise branch coverage of soroban.ts from 73.1% to at least 85%
+
+<!-- handsoff-issue-1161 -->
+- #1161: Raise branch coverage of markdown.ts from 89.91% to at least 85%

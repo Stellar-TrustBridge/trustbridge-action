@@ -10,9 +10,13 @@ import * as path from 'path';
 import {
   CheckConfig,
   HomeDomainCheckMode,
+  LedgerFreshnessCheckResult,
+  tlsFailureResult,
   horizonFailureResult,
   parseMinXlmReserve,
   runAccountChecks,
+  convertMuxedToGAddress,
+  isValidMuxedAddress,
   runMultiAssetChecks,
   unfundedAccountResult,
   validateStellarAddress,
@@ -29,9 +33,24 @@ import {
   waitForFundedAccount,
   applyWalletLabels,
   applyReadyLabels,
+  HorizonAccount,
+  HorizonPinMismatchError,
+  parsePinFingerprint,
+  resolveHorizonFetch,
 } from './horizon';
+import { checkLedgerFreshness, FreshnessOptions } from './freshness';
+import { CheckPlugin } from './plugin';
+import { loadPluginsFromAllowlist } from './pluginLoader';
+import { applyExternalPlugins } from './pluginRunner';
+import { CORE_PLUGIN_IDS } from './corePlugins';
 import { formatCommentBody, postIssueComment, upsertIssueComment, writeFullReport, COMMENT_SIZE_LIMIT_BYTES } from './comment';
-import { normalizeAssetConfig, parseAssetsJson, dedupeAssets } from './assets';
+import {
+  normalizeAssetConfig,
+  parseAssetsJson,
+  dedupeAssets,
+  evaluateAssetReasonCodes,
+  type AssetReasonEvaluation,
+} from './assets';
 import {
   parseBatchAddresses,
   runBatchValidation,
@@ -45,6 +64,7 @@ import { updateProjectV2Status } from './projects';
 import {
   getErrorMessage,
   getRunnerLanguage,
+  parseAssigneeAddressMap,
   parseBooleanInput,
   parseNumberInput,
   resolveReadyLabelInputs,
@@ -97,6 +117,10 @@ import { validateContractAddress, clearSpans, getSpans } from './validation';
 import { readTrustbridgeConfig } from './configReader';
 import { RateBudgetTracker, RateBudgetExhaustedError } from './resilience';
 import { runStellarTomlCheck, DEFAULT_STELLAR_TOML_CACHE_TTL_MS, MAX_STELLAR_TOML_CACHE_TTL_MS } from './toml';
+
+import { assigneeLoginFromPayload, fetchDashboardRoster, resolveAssigneeAddress } from './roster';
+import { isFederationAddress, resolveFederationAddress, type FederationResolution } from './federation';
+import { resolveWebhookConfig, sendWebhookNotification } from './webhook';
 
 export type PostingMode = 'post' | 'dry-run' | 'off';
 export const VALID_POSTING_MODES: PostingMode[] = ['post', 'dry-run', 'off'];
@@ -616,7 +640,8 @@ export async function run(): Promise<void> {
     core.getInput('asset_issuer') ||
     'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
   const minXlmReserveRaw = core.getInput('min_xlm_reserve') || '1.5';
-  const stellarAddress = core.getInput('stellar_address_input').trim();
+  // Reassigned below once the roster / federation sources are resolved.
+  let stellarAddress = core.getInput('stellar_address_input').trim();
   const failOnMissing = parseBooleanInput(core.getInput('fail_on_missing'), true);
   const debugMode = parseBooleanInput(core.getInput('debug_mode'), false);
   const horizonTimeoutMs = parseNumberInput(core.getInput('horizon_timeout_ms'), 15000, {
@@ -643,6 +668,17 @@ export async function run(): Promise<void> {
     : horizonUrlFallback
       ? [horizonUrlFallback]
       : [];
+  // Issue #1080: malformed pins are rejected before any Horizon traffic.
+  const horizonPinFingerprint = parsePinFingerprint(core.getInput('horizon_pin_fingerprint'));
+
+  // Ledger freshness guard (Issue #1078).
+  const ledgerFreshnessEnabled = parseBooleanInput(core.getInput('check_ledger_freshness'), false);
+  const maxLedgerLagSeconds = parseNumberInput(core.getInput('max_ledger_lag_seconds'), 60, { min: 1 });
+  const ledgerFreshnessFailOnStale = parseBooleanInput(
+    core.getInput('ledger_freshness_fail_on_stale'),
+    false,
+  );
+
   const horizonCacheTtlMs = parseNumberInput(core.getInput('horizon_cache_ttl_ms'), 60000, {
     min: 0,
     max: 3_600_000,
@@ -694,6 +730,22 @@ export async function run(): Promise<void> {
   // SEP-0001 home domain check (Issue #708). See docs/SEP0001_HOME_DOMAIN.md.
   const homeDomainCheckEnabled = parseBooleanInput(core.getInput('home_domain_check_enabled'), false);
   const expectedHomeDomain = (core.getInput('expected_home_domain') || '').trim() || undefined;
+
+  // Webhook notification (Issue #1075): validate up front so a typo fails fast.
+  const webhookSecret = core.getInput('webhook_secret') || '';
+  const webhookSecretPrevious = core.getInput('webhook_secret_previous') || '';
+  if (webhookSecret) core.setSecret(webhookSecret);
+  if (webhookSecretPrevious) core.setSecret(webhookSecretPrevious);
+  const webhookConfig = resolveWebhookConfig({
+    url: core.getInput('webhook_url') || '',
+    secret: webhookSecret,
+    secretPrevious: webhookSecretPrevious,
+    timeoutMs: parseNumberInput(core.getInput('webhook_timeout_ms'), 5000, { min: 1 }),
+    authMode: core.getInput('webhook_auth_mode') || '',
+    oidcAudience: core.getInput('webhook_oidc_audience') || '',
+  });
+  let webhookAssets: AssetReasonEvaluation[] | undefined;
+
   const sarifOutputPath = (core.getInput('sarif_output_path') || '').trim();
   // Optional redacted diagnostics bundle for artifact upload (Issue #965).
   const diagnosticsZipPath = (core.getInput('diagnostics_zip_path') || '').trim();
@@ -878,6 +930,68 @@ export async function run(): Promise<void> {
     });
   }
 
+  // Address sources (Issue #1076): dashboard roster > assignee_address_map >
+  // stellar_address_input. A configured roster that cannot be fetched fails
+  // the run rather than silently validating a lower-precedence address.
+  const assigneeMapRaw = core.getInput('assignee_address_map') || '';
+  const dashboardRosterUrl = (core.getInput('dashboard_roster_url') || '').trim();
+  const dashboardRosterSecret = core.getInput('dashboard_roster_secret') || '';
+  if (dashboardRosterSecret) core.setSecret(dashboardRosterSecret);
+  const assigneeMap = assigneeMapRaw.trim()
+    ? parseAssigneeAddressMap(assigneeMapRaw, { workspaceRoot: process.env.GITHUB_WORKSPACE || undefined })
+    : undefined;
+  const dashboardRoster = dashboardRosterUrl
+    ? await fetchDashboardRoster(
+        dashboardRosterUrl,
+        dashboardRosterSecret,
+        parseNumberInput(core.getInput('dashboard_roster_timeout_ms'), 5000, { min: 1000, max: 60000 }),
+        parseBooleanInput(core.getInput('dashboard_roster_allow_http'), false),
+      )
+    : undefined;
+  const addressResolution = resolveAssigneeAddress({
+    dashboardRoster,
+    assigneeMap,
+    directInput: stellarAddress,
+    assigneeLogin: assigneeLoginFromPayload(github.context.payload),
+  });
+  stellarAddress = addressResolution.address;
+  if (dashboardRoster || assigneeMap) {
+    core.info(`Stellar address resolved from ${addressResolution.source}.`);
+    if (addressResolution.source === 'workflow_input') {
+      core.warning('The assignee was not found in the configured roster/map; using stellar_address_input instead.');
+    }
+  }
+  const { conflictReport } = addressResolution;
+  if (conflictReport.hasConflicts) {
+    core.warning(
+      `Stellar address sources disagree (${conflictReport.conflicts[0].sources.map((s) => s.source).join(', ')}); ` +
+        `using ${addressResolution.source}. See the conflict_report output.`,
+    );
+  }
+
+  // Federation (Issue #1077): opt-in; resolves user*domain before validation.
+  let federation: FederationResolution | undefined;
+  if (isFederationAddress(stellarAddress)) {
+    if (!parseBooleanInput(core.getInput('federation_resolution_enabled'), false)) {
+      throw new Error(
+        `"${stellarAddress}" is a federation address, but federation_resolution_enabled is false. ` +
+          'Set it to true, or supply a G-address.',
+      );
+    }
+    const resolved = await resolveFederationAddress(stellarAddress);
+    if (!resolved) {
+      throw new Error(
+        `Federation address "${stellarAddress}" could not be resolved. ` +
+          'See the preceding federation warning for the error code, or supply a G-address.',
+      );
+    }
+    federation = resolved;
+    stellarAddress = resolved.gAddress;
+    if (resolved.memoRequired) {
+      core.warning('The federation server requires a memo for this address; see the federation_memo_type and federation_memo outputs.');
+    }
+  }
+
   validateStellarAddress(stellarAddress);
   const minXlmReserve = parseMinXlmReserve(minXlmReserveRaw);
 
@@ -910,7 +1024,14 @@ export async function run(): Promise<void> {
     stellarTomlFetchEnabled,
     stellarTomlCacheTtlMs,
     stellarTomlHashPin: stellarTomlHashPin || undefined,
+    checkLedgerFreshness: ledgerFreshnessEnabled,
+    maxLedgerLagSeconds,
+    ledgerFreshnessFailOnStale,
   };
+
+  // Issue #1079: load external plugins before any network work so an id
+  // collision (PluginLoadError) fails the run early.
+  const externalPlugins = await loadExternalPlugins(debugMode);
 
   core.info(`Checking Stellar account ${stellarAddress} via ${horizonUrl}`);
 
@@ -938,9 +1059,33 @@ export async function run(): Promise<void> {
     retryMaxDelayMs,
     retryMaxTotalWaitMs,
     signal: jobController.signal,
+    pinFingerprint: horizonPinFingerprint || undefined,
   };
 
+  let ledgerFreshness: LedgerFreshnessCheckResult | undefined;
+  // Account handed to external plugins: null = unfunded, undefined = not determined.
+  let pluginAccount: HorizonAccount | null | undefined;
+  // Set when Horizon itself cannot be trusted, so batch rows must not be checked against it.
+  let untrustedHorizonReason: string | undefined;
+
   try {
+    // Issue #1078: one root probe per run, before any account data is trusted.
+    if (ledgerFreshnessEnabled) {
+      const freshness = await checkLedgerFreshness(horizonUrl, {
+        maxLagSeconds: maxLedgerLagSeconds,
+        timeoutMs: horizonTimeoutMs,
+        fetchFn: (await resolveHorizonFetch(horizonPinFingerprint)) as unknown as FreshnessOptions['fetchFn'],
+      });
+      ledgerFreshness = { ...freshness, blocksValid: ledgerFreshnessFailOnStale && !freshness.fresh };
+      if (ledgerFreshness.blocksValid) {
+        untrustedHorizonReason = freshness.message;
+        throw new HorizonError(freshness.message, 0, false);
+      }
+      if (!freshness.fresh) {
+        core.warning(`Ledger freshness: ${freshness.message}`);
+      }
+    }
+
     const account = waitUntilFunded
       ? await waitForFundedAccount(
           horizonUrl,
@@ -964,7 +1109,16 @@ export async function run(): Promise<void> {
     const issuerAccount = homeDomainCheckEnabled
       ? await fetchHomeDomainIssuerAccount(horizonUrl, normalizedAsset.assetIssuer, horizonOptions)
       : undefined;
+    pluginAccount = account;
     result = runAccountChecks(account, checkConfig, issuerAccount);
+    if (webhookConfig) {
+      webhookAssets = evaluateAssetReasonCodes(
+        account,
+        normalizedAsset,
+        extraAssets,
+        Boolean(checkConfig.clawbackStrictMode),
+      );
+    }
 
     // Issue #709 — optional stellar.toml fetch layered on top of the on-chain
     // home_domain check. When stellar_toml_fetch_enabled is false the
@@ -1045,6 +1199,7 @@ export async function run(): Promise<void> {
       core.info('Funding poll stopped due to cancellation');
       result = horizonFailureResult('Funding poll cancelled', checkConfig);
     } else if (error instanceof HorizonError && error.statusCode === 404) {
+      pluginAccount = null;
       result = unfundedAccountResult(stellarAddress, checkConfig);
       if (useFriendbot && !isTestnetHorizon(horizonUrl)) {
         // Pubnet guard: never request Friendbot funding against a public
@@ -1075,8 +1230,18 @@ export async function run(): Promise<void> {
             const issuerAccount = homeDomainCheckEnabled
               ? await fetchHomeDomainIssuerAccount(horizonUrl, normalizedAsset.assetIssuer, horizonOptions)
               : undefined;
+            pluginAccount = fundedAccount;
             result = runAccountChecks(fundedAccount, checkConfig, issuerAccount);
+            if (webhookConfig) {
+              webhookAssets = evaluateAssetReasonCodes(
+                fundedAccount,
+                normalizedAsset,
+                extraAssets,
+                Boolean(checkConfig.clawbackStrictMode),
+              );
+            }
           } catch (refetchErr) {
+            if (refetchErr instanceof HorizonPinMismatchError) throw refetchErr;
             logger.warn('Failed to re-fetch account after Friendbot funding', {
               component: 'index',
               error: getErrorMessage(refetchErr),
@@ -1086,6 +1251,10 @@ export async function run(): Promise<void> {
           logger.warn(`Friendbot funding failed: ${fbResult.message}`, { component: 'index' });
         }
       }
+    } else if (error instanceof HorizonPinMismatchError) {
+      core.error(error.message);
+      untrustedHorizonReason = error.message;
+      result = tlsFailureResult(error.message, checkConfig);
     } else if (error instanceof HorizonError) {
       core.error(error.message);
       result = horizonFailureResult(error.message, checkConfig);
@@ -1096,6 +1265,18 @@ export async function run(): Promise<void> {
     }
   }
 
+  if (ledgerFreshness) {
+    result.ledgerFreshnessResult = ledgerFreshness;
+  }
+
+  if (pluginAccount !== undefined) {
+    applyExternalPlugins(result, externalPlugins, {
+      account: pluginAccount,
+      config: checkConfig,
+      stellarAddress,
+    });
+  }
+
   // (Single-address outputs are published once at the end of the run —
   // see below — so batch and comment results are final first.)
 
@@ -1103,7 +1284,12 @@ export async function run(): Promise<void> {
   // summary comment. Batch outputs are published after the single-address
   // outputs below so they are never clobbered by the defaults.
   let batchSummary: BatchSummary | undefined;
-  if (batchAddresses.length > 0) {
+  if (batchAddresses.length > 0 && untrustedHorizonReason) {
+    core.setFailed(`Batch validation skipped: ${untrustedHorizonReason}`);
+  } else if (batchAddresses.length > 0) {
+    if (externalPlugins.length > 0) {
+      core.warning('External plugins run for stellar_address_input only; batch rows use the built-in checks.');
+    }
     core.info(`Batch mode: validating ${batchAddresses.length} address(es)…`);
 
     const batchCheckConfig: CheckConfig = {
@@ -1127,6 +1313,7 @@ export async function run(): Promise<void> {
           maxRetries,
           retryBaseDelayMs,
           retryMaxDelayMs,
+          pinFingerprint: horizonPinFingerprint || undefined,
         },
         maxAddresses: batchMaxAddresses,
         // Issue #928: optional per-address deadline (0/empty disables it).
@@ -1320,6 +1507,8 @@ export async function run(): Promise<void> {
     checkRunConclusion,
     snoozeExpired,
     validationJsonPath: validationJsonWrittenPath,
+    conflictReport: conflictReport.hasConflicts ? conflictReport : undefined,
+    federation,
   });
 
   // Batch outputs last so the single-address defaults above never clobber
@@ -1507,7 +1696,32 @@ export async function run(): Promise<void> {
   // before the Job Summary so they land in the metrics JSON artifact.
   globalMetrics.recordJobOutcome(result.valid ? 'pass' : 'fail', listSkippedCheckKinds(result));
 
-  await writeJobSummary(globalMetrics.buildJobSummary(globalHorizonHistogram));
+  await writeJobSummary({
+    ...globalMetrics.buildJobSummary(globalHorizonHistogram),
+    ledgerFreshness: ledgerFreshness && {
+      status: ledgerFreshness.status,
+      lagSeconds: ledgerFreshness.lagSeconds,
+      blocked: ledgerFreshness.blocksValid === true,
+    },
+  });
+
+  // Webhook (Issue #1075). Delivery errors only warn; an OIDC mint failure
+  // fails the step inside sendWebhookNotification.
+  if (webhookConfig && postingMode === 'dry-run') {
+    core.info('posting_mode is "dry-run" — skipping webhook notification.');
+  } else if (webhookConfig) {
+    const { owner, repo } = github.context.repo;
+    await sendWebhookNotification(
+      result,
+      // The payload contract only allows G/C addresses.
+      isValidMuxedAddress(stellarAddress) ? convertMuxedToGAddress(stellarAddress) : stellarAddress,
+      { ...webhookConfig, signal: jobController.signal },
+      `${owner}/${repo}`,
+      issueNumberInput ?? github.context.payload.issue?.number ?? github.context.payload.pull_request?.number ?? null,
+      webhookAssets,
+      snoozeExpired,
+    );
+  }
 
   if (result.valid) {
     core.info('All TrustBridge checks passed.');
@@ -1523,6 +1737,30 @@ export async function run(): Promise<void> {
   } else {
     core.warning(failureMessage);
   }
+}
+
+/**
+ * Load the plugins allowlisted in `trustbridge_plugins_path` (Issue #1079).
+ * Requires `use_plugin_runner: true`, so workspace code never runs by accident.
+ */
+async function loadExternalPlugins(debugMode: boolean): Promise<CheckPlugin[]> {
+  const allowedPluginPaths = (core.getInput('trustbridge_plugins_path') || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (allowedPluginPaths.length === 0) return [];
+  if (!parseBooleanInput(core.getInput('use_plugin_runner'), false)) {
+    core.warning('trustbridge_plugins_path is set but use_plugin_runner is not true; external plugins were not loaded.');
+    return [];
+  }
+  const plugins = await loadPluginsFromAllowlist({
+    workspaceRoot: process.env.GITHUB_WORKSPACE || process.cwd(),
+    allowedPluginPaths,
+    debugMode,
+    reservedIds: CORE_PLUGIN_IDS,
+  });
+  core.info(`Loaded ${plugins.length} of ${allowedPluginPaths.length} external plugin(s).`);
+  return plugins;
 }
 
 /**

@@ -78,3 +78,43 @@ describe('getRunnerLanguage (Issue #974)', () => {
     expect(getRunnerLanguage({})).toBe('');
   });
 });
+
+describe('getStrings branch coverage (Issue #1156)', () => {
+  it('returns a complete English string table for unknown locales', () => {
+    const en = getStrings('en');
+    const unknown = getStrings('xx' as never);
+    expect(unknown).toEqual(en);
+    expect(Object.keys(unknown).length).toBeGreaterThan(0);
+  });
+
+  it('falls back to English for empty and undefined locales', () => {
+    const en = getStrings('en');
+    expect(getStrings('' as never)).toEqual(en);
+    expect(getStrings(undefined as never)).toEqual(en);
+  });
+
+  it('fills missing keys in partially translated locales from English', () => {
+    const en = getStrings('en');
+    for (const locale of SUPPORTED_LOCALES) {
+      const strings = getStrings(locale);
+      for (const key of Object.keys(en) as Array<keyof typeof en>) {
+        expect(typeof strings[key]).toBe('string');
+        expect(strings[key].length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('interpolates placeholders and leaves unknown placeholders intact', () => {
+    const en = getStrings('en');
+    const templateKey = (Object.keys(en) as Array<keyof typeof en>).find((key) =>
+      /\{[a-zA-Z0-9_]+\}/.test(en[key]),
+    );
+    if (templateKey) {
+      const rendered = getStrings('en', { unknownPlaceholder: 'value' });
+      expect(typeof rendered[templateKey]).toBe('string');
+      expect(rendered[templateKey]).not.toContain('undefined');
+    }
+    const plain = getStrings('en', {});
+    expect(plain).toEqual(en);
+  });
+});

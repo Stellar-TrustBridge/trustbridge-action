@@ -60,6 +60,7 @@
  * fallback.
  */
 
+import { resolveOutboundFetch } from './proxy';
 import * as crypto from 'crypto';
 import * as core from '@actions/core';
 import { logger, redactStellarAddress, redactHorizonUrl, redactString } from './logger';
@@ -68,6 +69,7 @@ import type { AssetReasonEvaluation } from './assets';
 import { ASSET_REASON_CODES, WEBHOOK_DELIVERY_REASON_CODES, deprecatedReasonCodesFor, type AssetReasonCode } from './reasonCodes';
 import { traceWebhookDeliver } from './tracing';
 import { truncateJsonArray } from './outputs';
+import { validateSsrfSafeUrl } from './validation';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -161,6 +163,39 @@ export interface WebhookConfig {
    * Pre-minted OIDC token if already obtained, or passed for testing.
    */
   oidcToken?: string;
+}
+
+/**
+ * Validate the raw webhook inputs (Issue #1075). Returns `undefined` when
+ * `webhook_url` is empty. Throws on a non-HTTPS/private URL or an unknown auth
+ * mode so a typo can never downgrade OIDC to HMAC.
+ */
+export function resolveWebhookConfig(raw: {
+  url: string;
+  secret: string;
+  secretPrevious: string;
+  timeoutMs: number;
+  authMode: string;
+  oidcAudience: string;
+}): WebhookConfig | undefined {
+  const webhookUrl = raw.url.trim();
+  if (!webhookUrl) return undefined;
+  if (!validateSsrfSafeUrl(webhookUrl, 'webhook_url').valid) {
+    // The URL itself may embed a token, so it is never echoed.
+    throw new Error('webhook_url must be a valid https URL that does not target a private or loopback host.');
+  }
+  const authMode = raw.authMode.trim().toLowerCase() || 'hmac';
+  if (authMode !== 'hmac' && authMode !== 'oidc') {
+    throw new Error(`webhook_auth_mode must be one of "hmac" or "oidc". Received: "${raw.authMode}"`);
+  }
+  return {
+    webhookUrl,
+    webhookSecret: raw.secret || undefined,
+    webhookSecretPrevious: raw.secretPrevious || undefined,
+    timeoutMs: raw.timeoutMs,
+    authMode,
+    oidcAudience: raw.oidcAudience.trim() || DEFAULT_OIDC_AUDIENCE,
+  };
 }
 
 type RunnerSignalSource = Pick<NodeJS.Process, 'on' | 'removeListener'> & {
@@ -989,7 +1024,7 @@ export function readWebhookPayloadForConsumer(input: unknown): WebhookConsumerRe
 export async function deliverWebhook(
   payload: WebhookPayload,
   config: WebhookConfig,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: typeof fetch = resolveOutboundFetch(),
 ): Promise<WebhookDeliveryResult> {
   const timeoutMs = config.timeoutMs ?? 5_000;
 

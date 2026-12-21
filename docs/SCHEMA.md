@@ -549,4 +549,18 @@ npx jest __tests__/sarif-fingerprint.test.ts
 | `Horizon` | `TB004` |
 | anything else | `TB000` (generic fallback) |
 
-`writeSarifFile` validates the document against the SARIF 2.1.0 schema before writing. An invalid document throws `SarifValidationError` (its `violations` array lists each JSON-path problem) and no file is created. A path outside the workspace throws an `Error` mentioning that it must resolve inside the workspace.
+`writeSarifFile` validates the document against the SARIF 2.1.0 schema before writing. An invalid document throws `SarifValidationError` and no file is created. A path outside the workspace throws an `Error` mentioning that it must resolve inside the workspace; see the next section for schema error details.
+
+### SARIF output schema validation
+
+The local validator reads the vendored
+[`schemas/sarif-schema-2.1.0.json`](../schemas/sarif-schema-2.1.0.json) at
+runtime; it does not fetch the schema from the network. It enforces the
+draft-04 keywords used by that schema, including types, required and additional
+properties, nested arrays, patterns, enums, `uri`/`date-time` formats, and
+schema references.
+`writeSarifFile` validates the JSON-round-tripped document before creating the
+output file. Invalid output raises `SarifValidationError` with JSON-path
+violations; at most 50 entries are returned, with the last entry indicating
+truncation when there are more. See [SARIF output failures](ERROR_HANDLING.md#sarif-output-validation-failures)
+for operator guidance.

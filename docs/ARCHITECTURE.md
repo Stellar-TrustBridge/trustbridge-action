@@ -446,7 +446,7 @@ permissions:
 
 | Aspect | Choice |
 |--------|--------|
-| Runtime | `node20` (see `action.yml`) |
+| Runtime | `node24` (see `action.yml`) |
 | Language | TypeScript → CommonJS (`ES2020`) |
 | Entry | `dist/index.js` (compiled from `src/index.ts`) |
 | HTTP | `node-fetch` v2 (CommonJS-compatible) |
