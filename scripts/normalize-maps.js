@@ -4,6 +4,8 @@ const path = require('path');
 const distDir = path.join(__dirname, '..', 'dist');
 const repoRoot = path.resolve(__dirname, '..');
 
+const WEBPACK_RUNTIME_PREFIX = 'webpack/runtime/';
+
 function toPosix(value) {
   return value.replace(/\\/g, '/');
 }
@@ -12,8 +14,9 @@ function stripFileUrl(value) {
   return value.replace(/^file:\/\//i, '');
 }
 
-function stripWebpackScheme(value) {
-  return value.replace(/^webpack:\/\//i, '');
+function isWebpackRuntimeSource(value) {
+  const normalized = toPosix(value).replace(/^\.\.\//, '');
+  return normalized.startsWith(WEBPACK_RUNTIME_PREFIX);
 }
 
 function repoRelativePath(value, mapPath) {
@@ -40,21 +43,14 @@ function repoRelativePath(value, mapPath) {
     return candidate.replace(/^\/+/, '');
   }
 
-  if (/^webpack:\/\//i.test(original)) {
-    const webpackPath = stripWebpackScheme(original).replace(/^\/+/, '');
-    const srcIndex = webpackPath.indexOf('src/');
-    if (srcIndex >= 0) return webpackPath.slice(srcIndex);
-    return webpackPath;
-  }
-
   if (!withoutUrl.startsWith('./') && !withoutUrl.startsWith('../')) return withoutUrl;
+  if (isWebpackRuntimeSource(withoutUrl)) {
+    return `webpack://${withoutUrl.replace(/^\.\.\//, '')}`;
+  }
   return toPosix(path.relative(repoRoot, path.resolve(path.dirname(mapPath), candidate)));
 }
 
 function normalizeMap(map, mapPath) {
-  if (!map || typeof map !== 'object' || Array.isArray(map)) {
-    throw new TypeError('normalizeMap expects a source-map object');
-  }
   const normalized = { ...map };
   if (Array.isArray(map.sources)) {
     normalized.sources = map.sources.map((source) => repoRelativePath(source, mapPath));
@@ -87,4 +83,4 @@ function normalizeMaps(directory = distDir) {
 
 if (require.main === module) normalizeMaps();
 
-module.exports = { normalizeMap, normalizeMaps, repoRelativePath };
+module.exports = { normalizeMap, normalizeMaps, repoRelativePath, isWebpackRuntimeSource };

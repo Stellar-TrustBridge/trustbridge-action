@@ -77,10 +77,36 @@ describe('entry point consistency', () => {
     expect(mainMatch?.[1]).toBe('dist/index.js');
   });
 
-  it('action.yml uses node20 runtime', () => {
-    const usingMatch = actionYml.match(/runs:\s*[\s\S]*?using:\s*"([^"]+)"/);
-    expect(usingMatch).toBeDefined();
-    expect(usingMatch?.[1]).toBe('node20');
+  describe('Node runtime alignment (Issue #1093)', () => {
+    const read = (file: string): string => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    const runtimeMajor = (yml: string): string | undefined => /^\s+using:\s*"node(\d+)"/m.exec(yml)?.[1];
+    /** Literal node-version values (scalars and matrix lists) that differ from `major`. */
+    const mismatchedVersions = (yml: string, major: string): string[] =>
+      [...yml.matchAll(/node-version:\s*\[?([^\]\n$]+)/g)]
+        .flatMap((m) => m[1].split(','))
+        .map((v) => v.replace(/['"\s]/g, ''))
+        .filter((v) => v !== '' && v !== major);
+
+    it('action.yml, engines and the TS target all use Node 24', () => {
+      expect(runtimeMajor(actionYml)).toBe('24');
+      expect(JSON.parse(read('package.json')).engines.node).toBe('>=24');
+      expect(JSON.parse(read('tsconfig.json')).compilerOptions.target).toBe('ES2024');
+    });
+
+    it('every workflow sets up the runtime Node version', () => {
+      const dir = '.github/workflows';
+      for (const file of fs.readdirSync(path.join(__dirname, '..', dir))) {
+        expect({ file, mismatched: mismatchedVersions(read(`${dir}/${file}`), '24') }).toEqual({ file, mismatched: [] });
+      }
+    });
+
+    it('detects a stale scalar node-version (failure path)', () => {
+      expect(mismatchedVersions("node-version: '20'\n", '24')).toEqual(['20']);
+    });
+
+    it('detects a stale matrix entry (failure path)', () => {
+      expect(mismatchedVersions('node-version: [22, 24]\n', '24')).toEqual(['22']);
+    });
   });
 
   it('dist/index.js exists and is readable', () => {
