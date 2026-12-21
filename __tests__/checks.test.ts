@@ -10,6 +10,7 @@ import {
   runAccountChecks,
   runMultiAssetChecks,
   unfundedAccountResult,
+  detectNetworkMismatch,
   validateStellarAddress,
   getFailedCheckLabels,
   formatXlmDeficit,
@@ -1232,19 +1233,25 @@ describe('circuitOpenFailureResult (Issue #434)', () => {
 });
 
 describe('claimable-balance-aware funded definition (Issue #260)', () => {
-  it('ignores claimables by default (policy ignore): funded account with claimables still funded true, no claimable check row', async () => {
+  it('ignores claimables by default (policy ignore): funded account stays funded, no claimable check row', async () => {
+    const account = makeAccount();
+    const result = await runAccountChecks(account, { ...defaultConfig, claimableBalancePolicy: 'ignore', claimableBalanceCount: 3 });
+    expect(result.accountFunded).toBe(true);
+    // No claimable check row when ignore
+    expect(result.checks.some((c) => c.label === 'Claimable balances')).toBe(false);
+  });
+
+  it('never infers claimable balances from /accounts balances (Issue #1086)', async () => {
+    // Horizon never returns this type in account balances; even a faked entry
+    // must not produce a count — only the claimant endpoint result counts.
     const account = makeAccount({
       balances: [
-        { balance: '10.0000000', asset_type: 'native', buying_liabilities: '0', selling_liabilities: '0' },
-        { balance: '100.0000000', asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_ISSUER, buying_liabilities: '0', selling_liabilities: '0' },
+        ...makeAccount().balances,
         { balance: '5.0000000', asset_type: 'claimable_balance_id', claimable_balance_id: 'abc', buying_liabilities: '0', selling_liabilities: '0' } as unknown as import('../src/horizon').HorizonBalance,
       ],
     });
-    const result = await runAccountChecks(account, { ...defaultConfig, claimableBalancePolicy: 'ignore' });
-    expect(result.accountFunded).toBe(true);
-    expect(result.hasClaimableBalances).toBe(true);
-    expect(result.claimableBalanceCount).toBe(1);
-    // No claimable check row when ignore
+    const result = await runAccountChecks(account, { ...defaultConfig, claimableBalancePolicy: 'count' });
+    expect(result.claimableBalanceCount).toBe(0);
     expect(result.checks.some((c) => c.label === 'Claimable balances')).toBe(false);
   });
 
@@ -1319,18 +1326,30 @@ describe('claimable-balance-aware funded definition (Issue #260)', () => {
     expect(comment).not.toContain('claimable balance');
   });
 
-  it('count policy: funded account with claimables adds informational claimable check but valid unchanged', async () => {
-    const account = makeAccount({
-      balances: [
-        { balance: '10.0000000', asset_type: 'native', buying_liabilities: '0', selling_liabilities: '0' },
-        { balance: '100.0000000', asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_ISSUER, buying_liabilities: '0', selling_liabilities: '0' },
-        { balance: '1.0000000', asset_type: 'claimable_balance_id', claimable_balance_id: 'id1', buying_liabilities: '0', selling_liabilities: '0' } as unknown as import('../src/horizon').HorizonBalance,
-      ],
+  it('count policy: funded account with claimant-endpoint claimables adds informational check, valid unchanged (Issue #1086)', async () => {
+    const fetchFn = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ _embedded: { records: [{ id: 'cb-1' }] } }),
     });
-    const result = await runAccountChecks(account, { ...defaultConfig, claimableBalancePolicy: 'count' });
+    const claimableBalanceCount = await fetchClaimableBalanceCount('https://horizon.stellar.org', TEST_ADDRESS, fetchFn as any);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const result = await runAccountChecks(makeAccount(), { ...defaultConfig, claimableBalancePolicy: 'count', claimableBalanceCount });
     expect(result.valid).toBe(true);
-    expect(result.checks.some((c) => c.label === 'Claimable balances')).toBe(true);
+    expect(result.checks.find((c) => c.label === 'Claimable balances')?.detail).toContain('1 claimable balance(s)');
     expect(result.hasClaimableBalances).toBe(true);
+    expect(result.claimableBalanceCount).toBe(1);
+  });
+
+  it('count policy: claimant endpoint failure (5xx / network) yields no claimable hint (Issue #1086)', async () => {
+    const http500 = jest.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+    const networkErr = jest.fn().mockRejectedValue(new Error('ECONNRESET'));
+    for (const fetchFn of [http500, networkErr]) {
+      const claimableBalanceCount = await fetchClaimableBalanceCount('https://horizon.stellar.org', TEST_ADDRESS, fetchFn as any);
+      expect(claimableBalanceCount).toBe(0);
+      const result = await runAccountChecks(makeAccount(), { ...defaultConfig, claimableBalancePolicy: 'count', claimableBalanceCount });
+      expect(result.valid).toBe(true);
+      expect(result.checks.some((c) => c.label === 'Claimable balances')).toBe(false);
+    }
   });
 
   it('count policy: funded account with empty claimables has no claimable check', async () => {
@@ -2595,5 +2614,41 @@ describe('skipWhenLabelResult (Issue #981)', () => {
     const skip = evaluateSkipWhenLabel({ skipWhenLabel: 'wave:skip' }, ['wave:skip']);
     const result = skipWhenLabelResult(skip);
     expect(result.remediation).toBe(skip.summaryLine);
+  });
+});
+
+describe('network mismatch hint on account_not_found (Issue #1089)', () => {
+  const MAINNET = 'https://horizon.stellar.org';
+  const TESTNET = 'https://horizon-testnet.stellar.org';
+
+  it('mainnet configured, address active on testnet: remediation leads with the mismatch hint', async () => {
+    const fetchFn = jest.fn().mockResolvedValue({ status: 200 });
+    const hint = await detectNetworkMismatch(MAINNET, TEST_ADDRESS, fetchFn);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn.mock.calls[0][0]).toBe(`${TESTNET}/accounts/${TEST_ADDRESS}`);
+    const result = unfundedAccountResult(TEST_ADDRESS, { ...defaultConfig, horizonUrl: MAINNET }, hint);
+    expect(hint).toEqual({ configuredNetwork: 'public', activeOnNetwork: 'testnet' });
+    expect(result.remediation!.split('\n')[0]).toMatch(/network/i);
+    expect(result.remediation).toContain(TESTNET);
+  });
+
+  it('testnet configured, address active on mainnet: hint points the other way', async () => {
+    const fetchFn = jest.fn().mockResolvedValue({ status: 200 });
+    const hint = await detectNetworkMismatch(TESTNET, TEST_ADDRESS, fetchFn);
+    expect(fetchFn.mock.calls[0][0]).toBe(`${MAINNET}/accounts/${TEST_ADDRESS}`);
+    expect(hint).toEqual({ configuredNetwork: 'testnet', activeOnNetwork: 'public' });
+  });
+
+  it('unfunded on both networks or probe failure: generic fund-your-account remediation only', async () => {
+    for (const fetchFn of [
+      jest.fn().mockResolvedValue({ status: 404 }),
+      jest.fn().mockResolvedValue({ status: 503 }),
+      jest.fn().mockRejectedValue(new Error('timeout')),
+    ]) {
+      const hint = await detectNetworkMismatch(MAINNET, TEST_ADDRESS, fetchFn);
+      expect(hint).toBeUndefined();
+      const result = unfundedAccountResult(TEST_ADDRESS, { ...defaultConfig, horizonUrl: MAINNET }, hint);
+      expect(result.remediation!.split('\n')[0]).toContain('Activate');
+    }
   });
 });

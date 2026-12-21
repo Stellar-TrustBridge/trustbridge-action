@@ -54,14 +54,18 @@ export type ClaimableBalancePolicy = "ignore" | "count";
 
 /**
  * Whether an account snapshot contains any `claimable_balance_id` entries.
- * Note: funded accounts rarely embed claimables in `balances`; this helper
- * is for completeness and for the optional `count` policy which may also
- * inspect a separate claimable_balances Horizon response.
+ *
+ * @deprecated Horizon's `/accounts/{id}` balances never contain claimable
+ * balances, so this always returns false for real Horizon responses. The
+ * `count` policy uses `fetchClaimableBalanceCount` (horizon.ts), which queries
+ * `/claimable_balances?claimant=`, and passes the result in as
+ * `CheckConfig.claimableBalanceCount` (Issue #1086).
  */
 export function hasClaimableBalances(account: HorizonAccount): boolean {
   return account.balances.some((b) => b.asset_type === "claimable_balance_id");
 }
 
+/** @deprecated See {@link hasClaimableBalances}; use `fetchClaimableBalanceCount`. */
 export function countClaimableBalances(account: HorizonAccount): number {
   return account.balances.filter((b) => b.asset_type === "claimable_balance_id")
     .length;
@@ -179,6 +183,13 @@ export interface CheckConfig {
    * Empty claimables (0) are treated as no hint in either mode.
    */
   claimableBalancePolicy?: ClaimableBalancePolicy;
+  /**
+   * Claimable balances where the address is a claimant, as returned by
+   * `fetchClaimableBalanceCount` (capped at 5). The caller fetches it once,
+   * only when `claimableBalancePolicy` is `count` (Issue #1086). Undefined or
+   * 0 means no claimable-balance hint.
+   */
+  claimableBalanceCount?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1317,7 +1328,7 @@ export function runAccountChecks(
     };
 
     const claimableBalancePolicy = config.claimableBalancePolicy ?? "ignore";
-    const claimableBalanceCount = countClaimableBalances(account);
+    const claimableBalanceCount = config.claimableBalanceCount ?? 0;
     const hasClaimables = claimableBalanceCount > 0;
     if (claimableBalancePolicy === "count" && hasClaimables) {
       checks.push({

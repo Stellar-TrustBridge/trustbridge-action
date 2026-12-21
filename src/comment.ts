@@ -132,6 +132,12 @@ export interface CommentConfig extends CheckConfig {
    * nonces in public issues.
    */
   sep0010ChallengeXdr?: string;
+  /**
+   * Pre-rendered Markdown sections (address conflict report, delta vs the
+   * previous run) appended just before the custom template and footer
+   * (Issues #1087, #1088). Empty strings are skipped.
+   */
+  extraSections?: string[];
   sep0010DashboardUrl?: string;
   /**
    * Optional workspace-relative (or absolute) path to a Markdown partial
@@ -653,6 +659,10 @@ export function formatCommentBody(
       if (diagnosticsBlock) {
         lines.push(diagnosticsBlock);
       }
+    }
+
+    for (const section of config.extraSections ?? []) {
+      if (section && section.trim()) lines.push('', section.trimEnd());
     }
 
     // Custom comment template partial (#312) — injected just before the footer.

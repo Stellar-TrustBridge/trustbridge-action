@@ -226,6 +226,8 @@ with:
   claimable_balance_policy: count
 ```
 
+With `count`, TrustBridge makes one extra request (capped at 5s and 5 records) to `GET /claimable_balances?claimant=<address>`. Horizon's `/accounts/{id}` balances never contain claimable balances, so this endpoint is the only source. The hint appears for both funded and unfunded accounts. It is informational and never changes `ready`. If the request fails it is treated as 0 claimable balances, so no hint is shown. Any value other than `ignore` or `count` fails the run before any Horizon call.
+
 **Helpful links:**
 - [Stellar docs: Claimable Balances](https://developers.stellar.org/docs/learn/encyclopedia/transactions-specialized/claimable-balances)
 - [Stellar Laboratory — Claim Claimable Balance](https://laboratory.stellar.org/#txbuilder?network=public)

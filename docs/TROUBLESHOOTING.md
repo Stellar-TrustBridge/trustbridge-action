@@ -8,6 +8,14 @@ Confirm the action ran on an `issues` event and the workflow permissions include
 
 Horizon returns `404` for accounts that have not been activated. Send the account at least the Stellar minimum balance before adding trustlines.
 
+## Network mismatch {#network-mismatch}
+
+When the account returns `404`, TrustBridge makes one probe (5s timeout) of the opposite canonical Horizon (`https://horizon.stellar.org` ↔ `https://horizon-testnet.stellar.org`). If the address is active there, the remediation opens with a network-mismatch hint and the run logs a warning such as `Account not found on public, but it is active on testnet`. Fund the account on the configured network, or point `horizon_url` at the network the contributor uses. If the probe returns 404, any other status, or times out, you get the usual "fund your account" guidance. Custom Horizon URLs are never probed.
+
+## Stellar address sources disagree {#address-conflicts}
+
+When the dashboard roster, `assignee_address_map` and `stellar_address_input` give different addresses for the same assignee, the highest-precedence source wins (roster > map > input). The run warns, sets `has_conflicts: true` and `conflict_report`, and adds an **Input source conflicts detected** table to the issue comment and the Job Summary. Addresses in the table are masked. Before payout, check which source is wrong and fix it.
+
 ## Trustline is missing
 
 Check both the asset code and issuer. A USDC trustline for a different issuer is not considered ready.
