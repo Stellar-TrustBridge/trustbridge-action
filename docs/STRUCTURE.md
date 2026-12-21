@@ -53,6 +53,14 @@ Plugins themselves live in `plugin.ts`, `pluginLoader.ts`, `pluginRunner.ts`,
 and `corePlugins.ts`; `snooze.ts` only decides *whether* a result is surfaced.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how both modules fit into the run.
 
+### Reachability check
+
+`__tests__/import-graph.test.ts` walks runtime imports from `src/index.ts` and
+fails if a module in `src/` is unreachable, since such code never ships in the
+action. Type-only imports do not count. Modules that are deliberately or
+currently unwired are listed, with a reason, in `UNREACHABLE_ALLOWLIST` in that
+file. Once a module is wired, remove its entry: stale entries also fail.
+
 ## Build output (dist/ bundle)
 
 The GitHub Action runtime requires a bundled and compiled entry point. The build
@@ -97,6 +105,18 @@ The optional `horizon-mock-smoke.test.ts` suite uses `mock/horizon/` and is run
 with `HORIZON_MOCK_URL` set. Its scenarios and addresses are documented in
 [mock/horizon/README.md](../mock/horizon/README.md).
 
+### Running the Horizon mock locally
+
+The mock scripts require Docker (with the Compose plugin) to be installed and
+running on the developer machine; they are local-only and are not wired into
+CI workflows.
+
+- `npm run mock:start` — starts the WireMock Horizon container from
+  `mock/horizon/docker-compose.yml` and waits until it is ready.
+- `npm run test:mock` — starts the mock, waits for readiness, runs the
+  mock-backed Jest suite with `HORIZON_MOCK_URL` set, and stops the mock again
+  (including when the tests fail).
+
 ## Documentation map
 
 Start with [docs/README.md](README.md) for the complete index. The most useful
@@ -118,6 +138,6 @@ paths are:
 | `npm run typecheck` | Check production TypeScript |
 | `npm run build` | Build the committed GitHub Action bundle |
 | `npm run verify:dist` | Verify dist/index.js SHA-256 matches dist/dist-manifest.json |
-| `npm run mock:start` / `npm run test:mock` | Run the optional WireMock Horizon smoke suite |
+| `npm run mock:start` / `npm run test:mock` | Run the optional WireMock Horizon smoke suite (requires Docker) |
 
 [← Back to README](../README.md)

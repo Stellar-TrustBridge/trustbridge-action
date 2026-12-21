@@ -10,7 +10,7 @@
  * forward-looking extension point for new checks.
  */
 import { ValidationResult } from './checks';
-import { CheckPluginContext, PluginRegistry } from './plugin';
+import { CheckPlugin, CheckPluginContext, PluginRegistry } from './plugin';
 /**
  * Default per-plugin timeout (ms). Plugins that exceed this budget are
  * treated as failed (fail closed) so a hung third-party check cannot
@@ -125,3 +125,11 @@ export declare function captureStderr<T>(fn: () => T, maxBytes?: number): {
  * @param options   Optional runner options (e.g. per-plugin timeout).
  */
 export declare function runPlugins(ctx: CheckPluginContext, registry?: PluginRegistry, options?: RunPluginsOptions): ValidationResult;
+/**
+ * Run external plugins and fold their outcome into the core result (Issue #1079).
+ *
+ * Only `checks`, `failedCheckLabels`, `remediation`, `valid` and `reasonCode`
+ * change: a plugin can fail an account the core checks passed, never the reverse.
+ * Mutates and returns `result`.
+ */
+export declare function applyExternalPlugins(result: ValidationResult, plugins: readonly CheckPlugin[], ctx: CheckPluginContext, options?: RunPluginsOptions): ValidationResult;

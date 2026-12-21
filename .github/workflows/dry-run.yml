@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22]
+        node-version: [24]
     env:
       WEBHOOK_SECRET: trustbridge-dry-run-secret
 

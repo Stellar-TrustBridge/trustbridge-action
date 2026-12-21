@@ -110,7 +110,7 @@ A change is **breaking** if a consumer workflow that worked correctly on the pre
 | Change the **type** or **unit** of an input/output | Changing `xlm_balance` from a decimal string (`"1.5"`) to an integer stroops value |
 | Change the **default** of an input in a way that alters behaviour | Changing `fail_on_missing` default from `"true"` to `"false"` |
 | Change the **default** of `horizon_url` to a different network | Switching the default from mainnet to testnet |
-| Raise the minimum Node.js runtime | Moving `runs.using` from `node20` to a version not available on older GitHub-hosted runners |
+| Raise the minimum Node.js runtime | Moving `runs.using` to a version not available on GitHub-hosted runners. (The `node20` → `node24` move is a minor bump: hosted runners already support it; self-hosted runners need v2.327.1+.) |
 | Remove the ability to pass `.trustbridge.yml` config | Removing `trustbridge_config_path` or the config-file feature entirely |
 | Tighten validation so previously accepted values are now rejected | Making `min_xlm_reserve` reject `"0"` when it previously accepted it |
 

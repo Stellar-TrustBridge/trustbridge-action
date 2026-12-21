@@ -36,7 +36,27 @@ function sha256Hex(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-const bundle = readFileSync(BUNDLE_PATH);
+function fail(message) {
+  console.error(`[generate-dist-manifest] ERROR: ${message}`);
+  process.exit(1);
+}
+
+let bundle;
+try {
+  bundle = readFileSync(BUNDLE_PATH);
+} catch (err) {
+  fail(
+    `Unable to read bundle at ${relative(REPO_ROOT, BUNDLE_PATH).replace(/\\/g, '/')}: ${err.message}. ` +
+      'Run `npm run build` before generating the manifest.'
+  );
+}
+
+if (!bundle || bundle.length === 0) {
+  fail(
+    `Bundle at ${relative(REPO_ROOT, BUNDLE_PATH).replace(/\\/g, '/')} is empty; refusing to write a manifest for an empty bundle.`
+  );
+}
+
 const digest = sha256Hex(bundle);
 
 const manifest = {
@@ -49,7 +69,13 @@ const manifest = {
   },
 };
 
-writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+try {
+  writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+} catch (err) {
+  fail(
+    `Unable to write manifest at ${relative(REPO_ROOT, MANIFEST_PATH).replace(/\\/g, '/')}: ${err.message}`
+  );
+}
 
 const relBundle = relative(REPO_ROOT, BUNDLE_PATH).replace(/\\/g, '/');
 const relManifest = relative(REPO_ROOT, MANIFEST_PATH).replace(/\\/g, '/');
