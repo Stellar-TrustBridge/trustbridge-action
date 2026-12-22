@@ -37,8 +37,8 @@ jobs:
         with:
           stellar_address_input: ${{ steps.addr.outputs.stellar_address }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          # Matrix-friendly: Pass assignee info for output keying
-          assignee_login: ${{ matrix.assignee }}
+          # Matrix-friendly: Resolve per-assignee wallet entries from roster map
+          assignee_address_map: rosters/wallets.json
 
       - name: Check result
         run: |
