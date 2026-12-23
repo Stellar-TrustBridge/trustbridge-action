@@ -564,3 +564,11 @@ output file. Invalid output raises `SarifValidationError` with JSON-path
 violations; at most 50 entries are returned, with the last entry indicating
 truncation when there are more. See [SARIF output failures](ERROR_HANDLING.md#sarif-output-validation-failures)
 for operator guidance.
+
+## SARIF result address redaction (Issue #1097)
+
+`checkToSarifResult` never writes a full Stellar account address into a SARIF
+result. The location description shows the account as `GABC...WXYZ`
+(`redactStellarAddress`), and any G-, C- or M-address inside a check detail is
+masked in `message.text` (`redactString`). The fingerprint inputs do not include
+the address or message text, so this does not change existing alert identities.
