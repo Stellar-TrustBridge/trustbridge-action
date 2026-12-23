@@ -5,9 +5,7 @@
   "description": "JSON Schema for trustbridge-action inputs. Mirrors action.yml. Use this schema to validate .trustbridge.yml config files or CI policy checks before runtime. See docs/SCHEMA.md for usage guidance.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "github_token"
-  ],
+  "required": [],
   "properties": {
     "github_token": {
       "type": "string",

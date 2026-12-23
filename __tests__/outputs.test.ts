@@ -889,6 +889,7 @@ describe('setValidationOutputs ↔ action.yml output parity (Issue #550)', () =>
       full_report_path: '/report.md',
       ready: 'true',
       validated_at: '2024-01-15T10:00:00Z',
+      validation_json_path: '',
       reason_code: 'SUCCESS',
       horizon_url: 'https://horizon.stellar.org',
       asset_code: 'USDC',
@@ -988,5 +989,69 @@ describe('setValidationOutputs ↔ action.yml output parity (Issue #550)', () =>
     for (const [, value] of mockSetOutput.mock.calls) {
       expect(typeof value).toBe('string');
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #1082 — writeValidationJson schema validation and path resolution
+// ---------------------------------------------------------------------------
+import {
+  writeValidationJson as writeValidationJson1082,
+  resolveValidationJsonPath,
+  getValidationArtifactSchemaErrors,
+  ValidationJsonSchemaError,
+} from '../src/outputs';
+
+describe('writeValidationJson (Issue #1082)', () => {
+  const fs1082 = require('fs') as typeof import('fs');
+  const os1082 = require('os') as typeof import('os');
+  const path1082 = require('path') as typeof import('path');
+  const result1082 = {
+    valid: true,
+    accountFunded: true,
+    trustlineExists: true,
+    xlmBalance: '10.0000000',
+    xlmReserveMet: true,
+    reasonCode: 'SUCCESS',
+    checks: [{ label: 'Account funded', passed: true }],
+  } as any;
+  const base = (dir: string, outputPath: string) => ({
+    result: result1082,
+    stellarAddress: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
+    assetCode: 'USDC',
+    assetIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+    outputPath,
+    workspaceRoot: dir,
+  });
+
+  it('writes a schema-valid file at the resolved validation_json_path', () => {
+    const dir = fs1082.mkdtempSync(path1082.join(os1082.tmpdir(), 'tb-vj-'));
+    writeValidationJson1082(base(dir, 'nested/validation.json'));
+    const resolved = resolveValidationJsonPath('nested/validation.json', dir);
+    expect(resolved).toBe(path1082.join(dir, 'nested/validation.json'));
+    const parsed = JSON.parse(fs1082.readFileSync(resolved, 'utf8'));
+    expect(getValidationArtifactSchemaErrors(parsed)).toEqual([]);
+    fs1082.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('rejects an empty validation_json_path', () => {
+    expect(() => writeValidationJson1082(base(os1082.tmpdir(), '  '))).toThrow(/validation_json_path must not be empty/);
+  });
+
+  it('reports path-aware schema violations for malformed artifacts', () => {
+    expect(getValidationArtifactSchemaErrors(null)).toEqual(['$: expected object']);
+    expect(getValidationArtifactSchemaErrors({ schemaVersion: 1, checks: {} })).toEqual(
+      expect.arrayContaining(['$.schemaVersion: expected string', '$.checks: expected array', '$.asset: expected object']),
+    );
+    const err = new ValidationJsonSchemaError(['$.x: bad']);
+    expect(err.reasonCode).toBe('VALIDATION_JSON_SCHEMA_INVALID');
+  });
+
+  it('surfaces filesystem failures instead of silently succeeding', () => {
+    const dir = fs1082.mkdtempSync(path1082.join(os1082.tmpdir(), 'tb-vj-'));
+    const blocker = path1082.join(dir, 'file');
+    fs1082.writeFileSync(blocker, 'x');
+    expect(() => writeValidationJson1082(base(dir, 'file/validation.json'))).toThrow();
+    fs1082.rmSync(dir, { recursive: true, force: true });
   });
 });

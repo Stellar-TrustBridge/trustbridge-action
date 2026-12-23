@@ -48,5 +48,6 @@
   "trustline_exists",
   "trustlines_summary",
   "validated_at",
-  "xlm_balance"
+  "xlm_balance",
+  "validation_json_path"
 ]

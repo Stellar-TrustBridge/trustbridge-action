@@ -300,8 +300,8 @@ describe('action.yml ↔ schemas/action-inputs.schema.json sync', () => {
     expect(actionInputs.size).toBeGreaterThanOrEqual(10);
   });
 
-  it('finds github_token as required:true in action.yml', () => {
-    expect(actionInputs.get('github_token')?.required).toBe(true);
+  it('finds github_token as required:false in action.yml (github_app_token may replace it, Issue #1083)', () => {
+    expect(actionInputs.get('github_token')?.required).toBe(false);
   });
 
   it('finds fail_on_missing as required:false in action.yml', () => {
@@ -438,9 +438,11 @@ describe('action.yml ↔ schemas/action-inputs.schema.json sync', () => {
     });
 
     it('detects a required:true input missing from schema required[]', () => {
+      const withRequired = new Map(actionInputs);
+      withRequired.set('github_token', { ...actionInputs.get('github_token')!, required: true });
       const missing = findRequiredInputsMissingFromSchemaRequired(
-        actionInputs,
-        [], // empty schema required — github_token should be flagged
+        withRequired,
+        [], // empty schema required — a required:true github_token should be flagged
       );
       expect(missing).toContain('github_token');
     });
