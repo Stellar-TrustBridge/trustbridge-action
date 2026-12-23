@@ -19,6 +19,8 @@ import {
   isValidMuxedAddress,
   runMultiAssetChecks,
   unfundedAccountResult,
+  detectNetworkMismatch,
+  ClaimableBalancePolicy,
   validateStellarAddress,
   rateBudgetExhaustedResult,
   ValidationResult,
@@ -37,7 +39,9 @@ import {
   HorizonPinMismatchError,
   parsePinFingerprint,
   resolveHorizonFetch,
+  fetchClaimableBalanceCount,
 } from './horizon';
+import { loadPreviousValidationArtifact, computeValidationDelta, formatDeltaMarkdown, CheckSnapshot } from './delta';
 import { checkLedgerFreshness, FreshnessOptions } from './freshness';
 import { CheckPlugin } from './plugin';
 import { loadPluginsFromAllowlist } from './pluginLoader';
@@ -108,6 +112,7 @@ import {
   truncateJsonArray,
   resolveOutputTransport,
   toBooleanOutput,
+  formatConflictReportMarkdown,
 } from './outputs';
 import { logger, emitInputsLogRecord, flushHorizonRetrySamples, logInfo, logWarning } from './logger';
 import { initCorrelationId, CORRELATION_ID_ENV, CORRELATION_ID_INVALID_REASON_CODE } from './diagnostics';
@@ -1029,6 +1034,24 @@ export async function run(): Promise<void> {
     ledgerFreshnessFailOnStale,
   };
 
+  // Issue #1086: claimable balances live under /claimable_balances?claimant=,
+  // never in /accounts/{id} balances. One capped request, only for `count`.
+  const claimablePolicyRaw = (core.getInput('claimable_balance_policy') || 'ignore').trim().toLowerCase();
+  if (claimablePolicyRaw !== 'ignore' && claimablePolicyRaw !== 'count') {
+    throw new Error(`Invalid claimable_balance_policy "${claimablePolicyRaw}". Expected "ignore" or "count".`);
+  }
+  checkConfig.claimableBalancePolicy = claimablePolicyRaw as ClaimableBalancePolicy;
+  // Probes against other endpoints need the base G-address, not a muxed M-address.
+  const probeAddress = isValidMuxedAddress(stellarAddress) ? convertMuxedToGAddress(stellarAddress) : stellarAddress;
+  if (checkConfig.claimableBalancePolicy === 'count') {
+    checkConfig.claimableBalanceCount = await fetchClaimableBalanceCount(
+      horizonUrl,
+      probeAddress,
+      await resolveHorizonFetch(horizonPinFingerprint || undefined),
+      Math.min(horizonTimeoutMs, 5000),
+    );
+  }
+
   // Issue #1079: load external plugins before any network work so an id
   // collision (PluginLoadError) fails the run early.
   const externalPlugins = await loadExternalPlugins(debugMode);
@@ -1200,7 +1223,16 @@ export async function run(): Promise<void> {
       result = horizonFailureResult('Funding poll cancelled', checkConfig);
     } else if (error instanceof HorizonError && error.statusCode === 404) {
       pluginAccount = null;
-      result = unfundedAccountResult(stellarAddress, checkConfig);
+      // Issue #1089: one capped probe of the opposite canonical network so a
+      // testnet/mainnet mix-up gets the network-mismatch remediation.
+      const mismatchHint = await detectNetworkMismatch(horizonUrl, probeAddress).catch(() => undefined);
+      if (mismatchHint) {
+        core.warning(
+          `Account not found on ${mismatchHint.configuredNetwork}, but it is active on ${mismatchHint.activeOnNetwork}. ` +
+            'Check horizon_url. See docs/TROUBLESHOOTING.md#network-mismatch.',
+        );
+      }
+      result = unfundedAccountResult(stellarAddress, checkConfig, mismatchHint, checkConfig.claimableBalanceCount);
       if (useFriendbot && !isTestnetHorizon(horizonUrl)) {
         // Pubnet guard: never request Friendbot funding against a public
         // network Horizon, so friendbot_called stays false.
@@ -1367,7 +1399,28 @@ export async function run(): Promise<void> {
     }
   }
 
+  // Issue #1087: surface multi-source address disagreement (masked by roster.ts).
+  const conflictReportMarkdown = formatConflictReportMarkdown(conflictReport);
+  // Issue #1088: delta vs the previous run's validation.json.
+  const previousValidationPath = (core.getInput('previous_validation_path') || '').trim();
+  let deltaMarkdown = '';
+  if (previousValidationPath) {
+    const previousArtifact = loadPreviousValidationArtifact(previousValidationPath);
+    if (!previousArtifact) {
+      core.info(`previous_validation_path "${previousValidationPath}" is missing or unreadable — skipping the delta section.`);
+    } else {
+      deltaMarkdown = formatDeltaMarkdown(
+        computeValidationDelta(
+          { checks: previousArtifact.checks as unknown as CheckSnapshot[], timestamp: previousArtifact.timestamp },
+          { checks: result.checks as unknown as CheckSnapshot[] },
+        ),
+      );
+    }
+  }
+  const extraSections = [conflictReportMarkdown, deltaMarkdown].filter(Boolean);
+
   const commentBody = formatCommentBody(result, {
+    extraSections,
     ...checkConfig,
     locale,
     stellarAddress,
@@ -1703,6 +1756,7 @@ export async function run(): Promise<void> {
       lagSeconds: ledgerFreshness.lagSeconds,
       blocked: ledgerFreshness.blocksValid === true,
     },
+    extraSections,
   });
 
   // Webhook (Issue #1075). Delivery errors only warn; an OIDC mint failure

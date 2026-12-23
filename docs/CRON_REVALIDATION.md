@@ -280,3 +280,23 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
 ## Clock-skew tolerance (#871)
 
 Freshness checks tolerate a ledger close timestamp up to 30 seconds in the future, which covers normal runner/NTP skew. A future timestamp beyond that tolerance is reported as `status: unknown` with `reason: clock_skew` and fails closed (`fresh: false`); it is never treated as proof that Horizon is fresh. Library callers can override this with `clockSkewToleranceSeconds`. Keep runner clocks synchronized and investigate repeated `freshness_clock_skew_unknown` metrics.
+
+---
+
+## Delta vs previous run (`previous_validation_path`)
+
+Weekly revalidation is most useful when you can see which checks changed. Download the previous run's `validation.json` artifact and pass its path:
+
+```yaml
+- uses: actions/download-artifact@v4
+  continue-on-error: true   # first run has no artifact
+  with:
+    name: validation-json
+    path: previous
+- uses: Stellar-TrustBridge/trustbridge-action@v1
+  with:
+    previous_validation_path: previous/validation.json
+```
+
+The issue comment and the Job Summary then include a **Delta vs previous run** section listing newly passed checks, newly failed checks and checks whose details changed, plus a regression or improvement note. A missing, unreadable or malformed file skips the section with an info log and never fails the run. Leave the input empty to turn the section off.
+

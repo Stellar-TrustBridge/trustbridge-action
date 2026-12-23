@@ -722,6 +722,11 @@ export interface JobSummaryReport {
   jobOutcome?: JobOutcome;
   /** Ledger freshness probe outcome (Issue #1078); set by the caller when the guard ran. */
   ledgerFreshness?: { status: 'ok' | 'stale' | 'unknown'; lagSeconds: number | null; blocked: boolean };
+  /**
+   * Pre-rendered Markdown sections appended after the metrics table, e.g. the
+   * address conflict report (#1087) and delta vs previous run (#1088).
+   */
+  extraSections?: string[];
 }
 
 /**
@@ -753,6 +758,9 @@ export async function writeJobSummary(
     });
     if (!process.env.GITHUB_STEP_SUMMARY) return;
     core.summary.addRaw(rendered.markdown);
+    for (const section of report.extraSections ?? []) {
+      if (section && section.trim()) core.summary.addRaw(`\n${section.trimEnd()}\n`);
+    }
     await core.summary.write();
   } catch {
     // Never let Job Summary I/O fail the action — it is observability-only.
